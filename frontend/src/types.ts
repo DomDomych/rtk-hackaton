@@ -16,7 +16,6 @@ export interface DispatcherApi {
   importFile(file: File, multi?: boolean): Promise<StateDto>;
   cancelReservation(id: string, version: string): Promise<StateDto>;
   cancelRequest(id: string, version: string): Promise<StateDto>;
-  exportResult(): Promise<Blob>;
   getWarehouses(): Promise<Warehouse[]>;
   createWarehouse(id: string, name: string, version: string): Promise<void>;
   receiveStock(warehouseId: string, items: ItemQuantity[], version: string): Promise<StateDto>;

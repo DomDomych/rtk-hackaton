@@ -8,13 +8,14 @@ import { WarehousePage } from './pages/WarehousePage';
 import { LogisticsPage } from './pages/LogisticsPage';
 import { ShipmentsPage } from './pages/ShipmentsPage';
 
-const { Sider, Content } = Layout;
+const { Header, Sider, Content } = Layout;
 
 export default function App() {
   const [state, setState] = useState<StateDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [page, setPage] = useState('requests');
+  const [navCollapsed, setNavCollapsed] = useState(false);
   const reload = useCallback(async () => {
     setLoading(true); setError('');
     try { setState(await api.getState()); }
@@ -23,14 +24,15 @@ export default function App() {
   }, []);
   useEffect(() => { void reload(); }, [reload]);
 
-  return <ConfigProvider theme={{ token: { colorPrimary: '#6b4eb6', borderRadius: 10, fontFamily: 'Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif', colorBgLayout: '#f5f6fa' }, components: { Layout: { siderBg: '#1e2033' }, Menu: { darkItemBg: '#1e2033', darkItemSelectedBg: '#55428a' } } }}>
-    <Layout className="app-layout"><Sider className="sidebar" width={236} breakpoint="lg" collapsedWidth="0"><div className="brand"><div className="brand-mark">R</div><div><strong>Резерв</strong><span>Диспетчерская</span></div></div><div className="nav-caption">РАБОЧЕЕ ПРОСТРАНСТВО</div><Menu theme="dark" mode="inline" selectedKeys={[page]} onClick={event => setPage(event.key)} items={[
+  return <ConfigProvider theme={{ token: { colorPrimary: '#7700ff', colorInfo: '#7700ff', colorText: '#101828', colorBgLayout: '#f5f5f7', borderRadius: 12, fontFamily: '-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif' }, components: { Layout: { siderBg: '#ffffff', headerBg: '#ffffff' }, Menu: { itemBg: '#ffffff', itemSelectedBg: '#f3eaff', itemSelectedColor: '#6600e0', itemColor: '#475467' } } }}>
+    <Layout className="app-layout"><Header className="topbar"><div className="topbar-identity"><img src="/rostelecom-logo.png" alt="Ростелеком" className="rt-logo" /><span className="topbar-divider" /><div className="product-name"><strong>Резерв материалов</strong><span>Диспетчерская</span></div></div><div className="topbar-system"><span className="status-dot" />Система учёта материалов</div></Header>
+      <Layout className="workspace-layout"><Sider className="sidebar" width={244} breakpoint="lg" collapsedWidth="0" theme="light" collapsed={navCollapsed} onBreakpoint={setNavCollapsed} onCollapse={setNavCollapsed}><div className="nav-caption">РАБОЧЕЕ ПРОСТРАНСТВО</div><Menu mode="inline" selectedKeys={[page]} onClick={event => { setPage(event.key); if (window.innerWidth < 992) setNavCollapsed(true); }} items={[
       { key: 'requests', icon: <AppstoreOutlined />, label: 'Заявки и остатки' },
       { key: 'warehouses', icon: <ApartmentOutlined />, label: 'Склады и маршруты' },
       { key: 'logistics', icon: <SettingOutlined />, label: 'Планы перевозок' },
       { key: 'shipments', icon: <CarOutlined />, label: 'Перевозки и приёмка' },
-    ]} /><div className="sidebar-bottom"><span className="status-dot" />Диспетчерская<br /><small>Hack iN Home 2026</small></div></Sider>
+    ]} /><div className="sidebar-bottom"><span className="sidebar-accent" /><strong>Резерв материалов</strong><small>Hack iN Home 2026</small></div></Sider>
       <Content className="main-content">{error && <div className="startup-error"><Alert type="error" showIcon message="Не удалось получить состояние" description={error} action={<Button icon={<ReloadOutlined />} onClick={() => void reload()}>Повторить</Button>} /></div>}{loading && !state ? <div className="initial-spin"><Spin size="large" aria-label="Подключаемся" /></div> : page === 'warehouses' ? <WarehousePage api={api} state={state} setState={setState} reload={reload} /> : page === 'logistics' ? <LogisticsPage api={api} state={state} reload={reload} /> : page === 'shipments' ? <ShipmentsPage api={api} state={state} reload={reload} /> : <RequestsPage api={api} state={state} setState={setState} loading={loading} setLoading={setLoading} reload={reload} />}</Content>
-    </Layout>
+      </Layout></Layout>
   </ConfigProvider>;
 }

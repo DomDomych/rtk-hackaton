@@ -50,14 +50,13 @@ export function RequestsPage({ api, state, setState, loading, setLoading, reload
   function confirmCancel(request: RequestDto) {
     modal.confirm({ title: `Отменить ${request.status === 'reserved' ? 'резерв' : 'заявку'} ${request.id}?`, content: 'Сервер пересчитает остатки и ожидающие заявки.', okText: 'Отменить', cancelText: 'Назад', okButtonProps: { danger: true }, onOk: () => cancel(request) });
   }
-  async function download() {
-    setError(''); setLoading(true);
-    try {
-      const url = URL.createObjectURL(await api.exportResult());
-      const anchor = document.createElement('a'); anchor.href = url; anchor.download = 'reservation-result.json'; document.body.appendChild(anchor); anchor.click(); anchor.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 60_000); messages.success('JSON скачан');
-    } catch (failure) { setError((failure as Error).message); }
-    finally { setLoading(false); }
+  function download() {
+    const anchor = document.createElement('a');
+    anchor.href = '/api/inventory/export';
+    anchor.download = 'reservation-result.json';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
   }
   const canCancel = (request: RequestDto) => state?.mode === 'multi' ? request.status !== 'cancelled' : request.status === 'reserved';
   const columns: ColumnsType<RequestDto> = [
@@ -71,7 +70,7 @@ export function RequestsPage({ api, state, setState, loading, setLoading, reload
   ];
   const count = (value: RequestDto['status']) => state?.requests.filter(request => request.status === value).length || 0;
   return <div className="page-content">{messageHolder}{modalHolder}
-    <div className="page-heading"><div><div className="eyebrow">РАБОЧЕЕ МЕСТО ДИСПЕТЧЕРА</div><Title level={2}>Монтажные заявки</Title><Text type="secondary">Распределение материалов и контроль свободных остатков</Text></div><Tag className="mode-tag" color="blue">{state?.mode === 'multi' ? 'НЕСКОЛЬКО СКЛАДОВ' : 'ОДИН СКЛАД'}</Tag></div>
+    <div className="page-heading"><div><div className="eyebrow">РАБОЧЕЕ МЕСТО ДИСПЕТЧЕРА</div><Title level={2}>Монтажные заявки</Title><Text type="secondary">Распределение материалов и контроль свободных остатков</Text></div><Tag className="mode-tag">{!state?.loaded ? 'НАБОР НЕ ЗАГРУЖЕН' : state.mode === 'multi' ? 'НЕСКОЛЬКО СКЛАДОВ' : 'ОДИН СКЛАД'}</Tag></div>
     {error && <Alert className="notice" type="error" showIcon message="Операция не выполнена" description={error} action={<Button size="small" onClick={() => void reload()}>Обновить</Button>} />}
     <Card className="toolbar-card"><div className="toolbar"><div><div className="eyebrow">ТЕКУЩИЙ НАБОР</div><strong>{state?.loaded ? filename : 'Набор не загружен'}</strong><div className="muted small">{state?.loaded ? `Версия ${state.version}` : 'Загрузите JSON, чтобы распределить материалы'}</div></div><Space wrap>
       <input ref={fileInput} type="file" accept=".json,application/json" className="visually-hidden" onChange={event => { const file = event.target.files?.[0]; if (file) void importFile(file); }} />
