@@ -1,18 +1,28 @@
 {
   "name": "rtk-hackaton-frontend",
-  "version": "0.1.0",
   "private": true,
+  "version": "0.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
-    "start": "node server.mjs"
+    "start": "node server.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview"
   },
   "dependencies": {
-    "react": "19.2.9",
-    "react-dom": "19.2.9"
+    "@ant-design/icons": "5.5.2",
+    "antd": "5.22.7",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
   },
   "devDependencies": {
-    "vite": "~7.3.0"
+    "@types/react": "18.3.18",
+    "@types/react-dom": "18.3.5",
+    "@vitejs/plugin-react": "5.2.0",
+    "typescript": "5.7.3",
+    "vite": "7.3.8",
+    "vitest": "5.1.2"
   }
 }
