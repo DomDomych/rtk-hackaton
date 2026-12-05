@@ -37,7 +37,9 @@ services:
         condition: service_healthy
 
   logistics-api:
-    build: ./logistics
+    build: &logistics-build
+      context: .
+      dockerfile: logistics/Dockerfile
     environment: &logistics-env
       HTTP_ADDR: ":8080"
       INVENTORY_GRPC_TARGET: inventory-api:9090
@@ -55,7 +57,7 @@ services:
         condition: service_healthy
 
   logistics-worker:
-    build: ./logistics
+    build: *logistics-build
     command: ["/app/worker"]
     environment: *logistics-env
     depends_on:
