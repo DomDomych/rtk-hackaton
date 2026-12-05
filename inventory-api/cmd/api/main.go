@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"rtk-hackaton/inventory-api/internal/httpapi"
+	"rtk-hackaton/inventory-api/internal/inventory"
 )
 
 func main() {
@@ -15,9 +16,10 @@ func main() {
 		address = ":8080"
 	}
 
+	service := inventory.NewService(inventory.NewStore())
 	server := &http.Server{
 		Addr:              address,
-		Handler:           httpapi.NewHandler(),
+		Handler:           httpapi.NewHandler(service),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      20 * time.Second,

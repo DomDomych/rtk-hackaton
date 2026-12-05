@@ -1,0 +1,57 @@
+package inventory
+
+import (
+	"errors"
+	"fmt"
+)
+
+const (
+	CodeInvalidRequest        = "INVALID_REQUEST"
+	CodePayloadTooLarge       = "PAYLOAD_TOO_LARGE"
+	CodeMethodNotAllowed      = "METHOD_NOT_ALLOWED"
+	CodeValidationFailed      = "VALIDATION_FAILED"
+	CodeNotFound              = "NOT_FOUND"
+	CodeWarehouseNotFound     = "WAREHOUSE_NOT_FOUND"
+	CodeRouteNotFound         = "ROUTE_NOT_FOUND"
+	CodeRequestNotFound       = "REQUEST_NOT_FOUND"
+	CodeShipmentNotFound      = "SHIPMENT_NOT_FOUND"
+	CodeWarehouseExists       = "WAREHOUSE_EXISTS"
+	CodeStaleVersion          = "STALE_VERSION"
+	CodeStalePlan             = "STALE_PLAN"
+	CodePlanExpired           = "PLAN_EXPIRED"
+	CodeInvalidPlan           = "INVALID_PLAN"
+	CodeRequestNotWaiting     = "REQUEST_NOT_WAITING"
+	CodeRequestNotCancellable = "REQUEST_NOT_CANCELLABLE"
+	CodeShipmentsInTransit    = "SHIPMENTS_IN_TRANSIT"
+	CodeConflict              = "CONFLICT"
+	CodeInternal              = "INTERNAL"
+)
+
+type Error struct {
+	Code    string
+	Message string
+}
+
+func (e *Error) Error() string {
+	return fmt.Sprintf("%s: %s", e.Code, e.Message)
+}
+
+func newError(code, message string) *Error {
+	return &Error{Code: code, Message: message}
+}
+
+func CodeOf(err error) string {
+	var appErr *Error
+	if errors.As(err, &appErr) {
+		return appErr.Code
+	}
+	return CodeInternal
+}
+
+func MessageOf(err error) string {
+	var appErr *Error
+	if errors.As(err, &appErr) {
+		return appErr.Message
+	}
+	return "Внутренняя ошибка"
+}

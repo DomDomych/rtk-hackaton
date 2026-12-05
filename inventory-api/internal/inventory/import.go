@@ -1,0 +1,135 @@
+package inventory
+
+import "strings"
+
+const maxStockQuantity = 1_000_000_000
+
+func (s *Service) MultiImport(input Dataset) (StateView, error) {
+	var view StateView
+	_, err := s.store.Write(func(tx *Tx) error {
+		if len(tx.InTransitShipments()) > 0 {
+			return newError(CodeShipmentsInTransit, "Нельзя заменить набор, пока есть грузы в пути")
+		}
+		dataset, err := buildDataset(input, s.newID())
+		if err != nil {
+			return err
+		}
+		tx.ReplaceDataset(dataset)
+		view = tx.StateView()
+		return nil
+	})
+	return view, err
+}
+
+func buildDataset(input Dataset, id string) (Dataset, error) {
+	if len(input.Warehouses) == 0 {
+		return Dataset{}, validationError("warehouses не может быть пустым")
+	}
+	if len(input.Warehouses) > maxItemsPerList {
+		return Dataset{}, validationErrorf("warehouses содержит больше %d складов", maxItemsPerList)
+	}
+	warehouses := make(map[string]Warehouse, len(input.Warehouses))
+	for _, warehouse := range input.Warehouses {
+		if err := validateIdentifier("warehouses.id", warehouse.ID); err != nil {
+			return Dataset{}, err
+		}
+		if err := validateName("warehouses.name", warehouse.Name); err != nil {
+			return Dataset{}, err
+		}
+		if _, exists := warehouses[warehouse.ID]; exists {
+			return Dataset{}, validationErrorf("Склад %s повторяется", warehouse.ID)
+		}
+		warehouses[warehouse.ID] = Warehouse{ID: warehouse.ID, Name: strings.TrimSpace(warehouse.Name)}
+	}
+
+	stock := make([]StockItem, 0, len(input.Stock))
+	stockKeys := make(map[stockKey]bool, len(input.Stock))
+	for _, item := range input.Stock {
+		if _, ok := warehouses[item.WarehouseID]; !ok {
+			return Dataset{}, validationErrorf("Склад %s из stock не найден", item.WarehouseID)
+		}
+		if err := validateIdentifier("stock.sku", item.SKU); err != nil {
+			return Dataset{}, err
+		}
+		if item.OnHand < 0 || item.OnHand > maxStockQuantity {
+			return Dataset{}, validationErrorf("stock.%s вне допустимого диапазона", item.SKU)
+		}
+		if item.Reserved != 0 || item.Held != 0 {
+			return Dataset{}, validationError("stock.reserved и stock.held задаются сервисом")
+		}
+		key := stockKey{WarehouseID: item.WarehouseID, SKU: item.SKU}
+		if stockKeys[key] {
+			return Dataset{}, validationErrorf("Остаток %s на складе %s повторяется", item.SKU, item.WarehouseID)
+		}
+		stockKeys[key] = true
+		stock = append(stock, StockItem{WarehouseID: item.WarehouseID, SKU: item.SKU, OnHand: item.OnHand})
+	}
+
+	requests := make([]Request, 0, len(input.Requests))
+	requestIDs := make(map[string]bool, len(input.Requests))
+	for _, request := range input.Requests {
+		if err := validateIdentifier("requests.id", request.ID); err != nil {
+			return Dataset{}, err
+		}
+		if requestIDs[request.ID] {
+			return Dataset{}, validationErrorf("Заявка %s повторяется", request.ID)
+		}
+		requestIDs[request.ID] = true
+		if _, ok := warehouses[request.WarehouseID]; !ok {
+			return Dataset{}, validationErrorf("Склад %s заявки %s не найден", request.WarehouseID, request.ID)
+		}
+		if err := validatePriority(request.Priority); err != nil {
+			return Dataset{}, err
+		}
+		if _, err := validateItems("requests.items", request.Items); err != nil {
+			return Dataset{}, err
+		}
+		requests = append(requests, Request{
+			ID:          request.ID,
+			WarehouseID: request.WarehouseID,
+			Priority:    request.Priority,
+			Status:      StatusWaiting,
+			Items:       cloneItems(request.Items),
+		})
+	}
+
+	routes := make([]Route, 0, len(input.Routes))
+	routeKeys := make(map[routeKey]bool, len(input.Routes))
+	for _, route := range input.Routes {
+		if _, ok := warehouses[route.FromWarehouseID]; !ok {
+			return Dataset{}, validationErrorf("Склад %s маршрута не найден", route.FromWarehouseID)
+		}
+		if _, ok := warehouses[route.ToWarehouseID]; !ok {
+			return Dataset{}, validationErrorf("Склад %s маршрута не найден", route.ToWarehouseID)
+		}
+		if route.FromWarehouseID == route.ToWarehouseID {
+			return Dataset{}, validationError("Маршрут не может вести на тот же склад")
+		}
+		if err := validateRouteValues(route.CostPerUnitKopecks, route.DurationMinutes); err != nil {
+			return Dataset{}, err
+		}
+		key := routeKey{FromWarehouseID: route.FromWarehouseID, ToWarehouseID: route.ToWarehouseID}
+		if routeKeys[key] {
+			return Dataset{}, validationErrorf("Маршрут %s → %s повторяется", route.FromWarehouseID, route.ToWarehouseID)
+		}
+		routeKeys[key] = true
+		routes = append(routes, route)
+	}
+
+	return Dataset{
+		ID:         id,
+		Mode:       ModeMulti,
+		Warehouses: mapWarehouses(warehouses),
+		Stock:      stock,
+		Requests:   requests,
+		Routes:     routes,
+	}, nil
+}
+
+func mapWarehouses(warehouses map[string]Warehouse) []Warehouse {
+	values := make([]Warehouse, 0, len(warehouses))
+	for _, warehouse := range warehouses {
+		values = append(values, warehouse)
+	}
+	return values
+}

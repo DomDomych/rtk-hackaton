@@ -1,0 +1,235 @@
+package inventory
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type Service struct {
+	store *Store
+	now   func() time.Time
+	newID func() string
+}
+
+func NewService(store *Store) *Service {
+	return &Service{store: store, now: time.Now, newID: randomID}
+}
+
+func randomID() string {
+	var buffer [8]byte
+	if _, err := rand.Read(buffer[:]); err != nil {
+		return strconv.FormatInt(time.Now().UnixNano(), 16)
+	}
+	return hex.EncodeToString(buffer[:])
+}
+
+func (s *Service) StateView() (StateView, error) {
+	var view StateView
+	err := s.store.Read(func(tx *Tx) error {
+		view = tx.StateView()
+		return nil
+	})
+	return view, err
+}
+
+func (s *Service) Warehouses() ([]Warehouse, error) {
+	var warehouses []Warehouse
+	err := s.store.Read(func(tx *Tx) error {
+		warehouses = tx.Warehouses()
+		return nil
+	})
+	return warehouses, err
+}
+
+func (s *Service) CreateWarehouse(id, name, expectedVersion string) (Warehouse, string, error) {
+	var warehouse Warehouse
+	version, err := s.store.Write(func(tx *Tx) error {
+		if err := tx.checkVersion(expectedVersion); err != nil {
+			return err
+		}
+		if err := validateIdentifier("id", id); err != nil {
+			return err
+		}
+		if err := validateName("name", name); err != nil {
+			return err
+		}
+		if _, exists := tx.Warehouse(id); exists {
+			return newError(CodeWarehouseExists, "Склад с таким идентификатором уже существует")
+		}
+		tx.BumpVersion()
+		warehouse = Warehouse{ID: id, Name: strings.TrimSpace(name)}
+		tx.PutWarehouse(warehouse)
+		return nil
+	})
+	return warehouse, version, err
+}
+
+func (s *Service) Routes() ([]Route, error) {
+	var routes []Route
+	err := s.store.Read(func(tx *Tx) error {
+		routes = tx.Routes()
+		return nil
+	})
+	return routes, err
+}
+
+func (s *Service) PutRoute(route Route, expectedVersion string) (Route, string, error) {
+	version, err := s.store.Write(func(tx *Tx) error {
+		if err := tx.checkVersion(expectedVersion); err != nil {
+			return err
+		}
+		if err := validateIdentifier("fromId", route.FromWarehouseID); err != nil {
+			return err
+		}
+		if err := validateIdentifier("toId", route.ToWarehouseID); err != nil {
+			return err
+		}
+		if route.FromWarehouseID == route.ToWarehouseID {
+			return validationError("Маршрут не может вести на тот же склад")
+		}
+		if _, ok := tx.Warehouse(route.FromWarehouseID); !ok {
+			return newError(CodeWarehouseNotFound, "Склад отправления не найден")
+		}
+		if _, ok := tx.Warehouse(route.ToWarehouseID); !ok {
+			return newError(CodeWarehouseNotFound, "Склад назначения не найден")
+		}
+		if err := validateRouteValues(route.CostPerUnitKopecks, route.DurationMinutes); err != nil {
+			return err
+		}
+		tx.BumpVersion()
+		tx.PutRoute(route)
+		return nil
+	})
+	return route, version, err
+}
+
+func (s *Service) ReceiveStock(warehouseID string, items []ItemQuantity, expectedVersion string) (StateView, error) {
+	var view StateView
+	_, err := s.store.Write(func(tx *Tx) error {
+		if err := tx.checkVersion(expectedVersion); err != nil {
+			return err
+		}
+		if _, ok := tx.Warehouse(warehouseID); !ok {
+			return newError(CodeWarehouseNotFound, "Склад не найден")
+		}
+		if _, err := validateItems("items", items); err != nil {
+			return err
+		}
+		tx.BumpVersion()
+		for _, item := range items {
+			tx.AddOnHand(warehouseID, item.SKU, item.Quantity)
+		}
+		view = tx.StateView()
+		return nil
+	})
+	return view, err
+}
+
+func (s *Service) Shipments(status, warehouseID string) ([]Shipment, error) {
+	if status != "" && status != string(ShipmentInTransit) && status != string(ShipmentReceived) {
+		return nil, validationError("status должен быть in_transit или received")
+	}
+	var shipments []Shipment
+	err := s.store.Read(func(tx *Tx) error {
+		shipments = tx.FilterShipments(status, warehouseID)
+		return nil
+	})
+	return shipments, err
+}
+
+func (s *Service) ReceiveShipment(shipmentID string) (Shipment, string, error) {
+	var shipment Shipment
+	version, err := s.store.Write(func(tx *Tx) error {
+		current, ok := tx.Shipment(shipmentID)
+		if !ok {
+			return newError(CodeShipmentNotFound, "Перевозка не найдена")
+		}
+		shipment = current
+		if current.Status == ShipmentReceived {
+			return nil
+		}
+		if current.Status != ShipmentInTransit {
+			return newError(CodeConflict, "Перевозка находится в недопустимом статусе")
+		}
+		if _, ok := tx.Warehouse(current.ToWarehouseID); !ok {
+			return newError(CodeWarehouseNotFound, "Склад назначения не найден")
+		}
+		tx.BumpVersion()
+		for _, item := range current.Items {
+			tx.AddOnHand(current.ToWarehouseID, item.SKU, item.Quantity)
+		}
+		if request, ok := tx.Request(current.RequestID); ok && request.Status == StatusWaitingDelivery {
+			for _, item := range current.Items {
+				tx.AddHold(request.ID, request.WarehouseID, item.SKU, item.Quantity)
+			}
+			if holdsCover(tx, request) {
+				reserveFromHolds(tx, request)
+			}
+		}
+		tx.SetShipmentStatus(current.ID, ShipmentReceived)
+		shipment, _ = tx.Shipment(current.ID)
+		return nil
+	})
+	return shipment, version, err
+}
+
+func (s *Service) CancelRequest(requestID, expectedVersion string) (StateView, error) {
+	var view StateView
+	_, err := s.store.Write(func(tx *Tx) error {
+		request, ok := tx.Request(requestID)
+		if !ok {
+			return newError(CodeRequestNotFound, "Заявка не найдена")
+		}
+		if err := tx.checkVersion(expectedVersion); err != nil {
+			return err
+		}
+		switch request.Status {
+		case StatusCancelled:
+			view = tx.StateView()
+			return nil
+		case StatusWaiting, StatusWaitingDelivery:
+		default:
+			return newError(CodeRequestNotCancellable, "Заявку нельзя отменить в текущем статусе")
+		}
+		tx.BumpVersion()
+		tx.ReleaseHolds(request.ID)
+		tx.SetRequestStatus(request.ID, StatusCancelled)
+		view = tx.StateView()
+		return nil
+	})
+	return view, err
+}
+
+func (s *Service) Snapshot(datasetID, requestID string) (Snapshot, error) {
+	var snapshot Snapshot
+	err := s.store.Read(func(tx *Tx) error {
+		if datasetID != tx.DatasetID() {
+			return newError(CodeStalePlan, "Набор данных устарел")
+		}
+		request, ok := tx.Request(requestID)
+		if !ok {
+			return newError(CodeRequestNotFound, "Заявка не найдена")
+		}
+		if request.Status != StatusWaiting {
+			return newError(CodeRequestNotWaiting, "Заявка не ожидает расчёта")
+		}
+		snapshot = tx.Snapshot(requestID)
+		return nil
+	})
+	return snapshot, err
+}
+
+func (tx *Tx) checkVersion(expected string) error {
+	parsed, err := parseVersion(expected)
+	if err != nil {
+		return err
+	}
+	current, _ := strconv.ParseInt(tx.Version(), 10, 64)
+	if parsed != current {
+		return newError(CodeStaleVersion, "Версия состояния устарела")
+	}
+	return nil
+}
