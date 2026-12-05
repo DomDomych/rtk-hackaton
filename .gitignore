@@ -1,0 +1,13 @@
+node_modules/
+dist/
+coverage/
+.env
+.env.*
+!.env.example
+!.env.mock
+!.env.http
+.DS_Store
+.idea/
+.vscode/
+*.log
+*.test-result.json

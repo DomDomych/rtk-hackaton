@@ -1,0 +1,24 @@
+{
+  "revision": 1,
+  "transfers": [
+    {
+      "fromWarehouseId": "B",
+      "toWarehouseId": "A",
+      "sku": "CORD",
+      "quantity": 2,
+      "unitCost": 100
+    },
+    {
+      "fromWarehouseId": "B",
+      "toWarehouseId": "A",
+      "sku": "ONT",
+      "quantity": 2,
+      "unitCost": 100
+    }
+  ],
+  "totalCost": 400,
+  "potentiallyCoveredRequestIds": [
+    "MA101"
+  ],
+  "unresolvedRequestIds": []
+}

@@ -1,0 +1,56 @@
+{
+  "revision": 1,
+  "warehouses": [
+    {
+      "id": "A",
+      "name": "Склад А",
+      "free": {
+        "CORD": 2,
+        "ONT": 2
+      }
+    },
+    {
+      "id": "B",
+      "name": "Склад Б",
+      "free": {
+        "CORD": 5,
+        "ONT": 3
+      }
+    },
+    {
+      "id": "C",
+      "name": "Склад В",
+      "free": {
+        "CORD": 8,
+        "ONT": 8
+      }
+    }
+  ],
+  "waitingRequests": [
+    {
+      "id": "MA101",
+      "warehouseId": "A",
+      "priority": 1,
+      "items": {
+        "CORD": 4,
+        "ONT": 4
+      },
+      "shortages": {
+        "CORD": 2,
+        "ONT": 2
+      }
+    }
+  ],
+  "transportCosts": [
+    {
+      "fromWarehouseId": "B",
+      "toWarehouseId": "A",
+      "unitCost": 100
+    },
+    {
+      "fromWarehouseId": "C",
+      "toWarehouseId": "A",
+      "unitCost": 150
+    }
+  ]
+}

@@ -1,0 +1,64 @@
+{
+  "loaded": true,
+  "revision": 1,
+  "stock": {
+    "CORD": 6,
+    "ONT": 6,
+    "ADAPTER": 4
+  },
+  "free": {
+    "CORD": 2,
+    "ONT": 2,
+    "ADAPTER": 1
+  },
+  "requests": [
+    {
+      "id": "R103",
+      "priority": 1,
+      "items": {
+        "CORD": 2,
+        "ONT": 1,
+        "ADAPTER": 1
+      },
+      "status": "reserved",
+      "shortages": {}
+    },
+    {
+      "id": "R101",
+      "priority": 2,
+      "items": {
+        "CORD": 2,
+        "ONT": 3
+      },
+      "status": "reserved",
+      "shortages": {}
+    },
+    {
+      "id": "R102",
+      "priority": 2,
+      "items": {
+        "CORD": 4,
+        "ONT": 4,
+        "ADAPTER": 1
+      },
+      "status": "waiting",
+      "shortages": {
+        "CORD": 2,
+        "ONT": 2
+      }
+    },
+    {
+      "id": "R104",
+      "priority": 3,
+      "items": {
+        "ADAPTER": 2
+      },
+      "status": "reserved",
+      "shortages": {}
+    }
+  ],
+  "features": {
+    "multiWarehouse": false,
+    "logistics": false
+  }
+}
