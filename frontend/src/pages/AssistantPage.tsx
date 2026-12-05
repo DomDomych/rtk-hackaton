@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Card, Checkbox, Empty, Form, Input, InputNumber, Popover, Select, Space, Spin, Table, Tag, Typography, Upload } from 'antd';
-import { PaperClipOutlined, SendOutlined } from '@ant-design/icons';
+import { Alert, Button, Card, Checkbox, Empty, Form, Input, InputNumber, Popconfirm, Popover, Select, Space, Spin, Table, Tag, Typography, Upload } from 'antd';
+import { DeleteOutlined, PaperClipOutlined, SendOutlined } from '@ant-design/icons';
 import type { StateDto } from '../types';
 import { api } from '../api/http';
 
@@ -26,12 +26,12 @@ const columns: Record<string, string> = {
   onHand: 'Всего', free: 'Свободно', reserved: 'Резерв', held: 'Удержано', shortages: 'Дефицит', createdAt: 'Создана',
   fromWarehouseId: 'Откуда', toWarehouseId: 'Куда', costPerUnitKopecks: 'Коп. / ед.', durationMinutes: 'Минут',
   requestId: 'Заявка', quantity: 'Количество', items: 'Материалы', expectedArrivalAt: 'Ожидается',
-  addedRequests: 'Новых заявок', addedWarehouses: 'Новых складов', skippedRequestIds: 'Пропущенные заявки', skippedStockRows: 'Пропущенные строки остатков',
+  addedRequests: 'Новых заявок', addedWarehouses: 'Новых складов', skippedStockRows: 'Пропущенные строки остатков',
 };
 
-async function request<T>(path: string, value?: InputBody): Promise<T> {
-  const response = await fetch('/api/assistant/' + path, value === undefined ? undefined : {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value),
+async function request<T>(path: string, value?: InputBody, method = value === undefined ? 'GET' : 'POST'): Promise<T> {
+  const response = await fetch('/api/assistant/' + path, {
+    method, ...(value === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value) }),
   });
   const result = await response.json().catch(() => null);
   if (!response.ok) {
@@ -57,7 +57,7 @@ function RequestMaterials({ value }: { value: unknown }) {
   return <div className="assistant-table-materials">
     <span>{printable(value.slice(0, 3))}</span>
     <Popover trigger="click" title="Материалы заявки" content={
-      <ul className="assistant-material-list">
+      <ul className="assistant-popover-list">
         {value.map((item, index) => <li key={index}>{printable([item])}</li>)}
       </ul>
     }>
@@ -67,13 +67,21 @@ function RequestMaterials({ value }: { value: unknown }) {
 }
 
 function DataView({ data }: { data: Record<string, unknown> }) {
-  const entry = Object.entries(data).find(([, v]) => Array.isArray(v) && (!v.length || typeof v[0] === 'object'));
+  const entry = Object.entries(data).find(([key, value]) => key !== 'skippedRequestIds' &&
+    Array.isArray(value) && (!value.length || typeof value[0] === 'object'));
   const rows = entry?.[1] as Record<string, unknown>[] | undefined;
   const keys = rows?.length ? Object.keys(rows[0]).filter(key => columns[key]) : [];
   const isMaterialList = (key: string) => key === 'items' || key === 'shortages';
+  const skipped = Array.isArray(data.skippedRequestIds) ? data.skippedRequestIds : [];
   return <>
     <Space wrap>{Object.entries(data).filter(([key]) => key !== entry?.[0] && columns[key]).map(([key, value]) =>
-      <Tag key={key}>{columns[key]} {printable(value)}</Tag>)}</Space>
+      <Tag key={key}>{columns[key]} {printable(value)}</Tag>)}
+      {skipped.length > 0 && <Popover trigger="click" title="Пропущенные заявки" content={
+        <ul className="assistant-popover-list">{skipped.map(id => <li key={id}>{id}</li>)}</ul>
+      }>
+        <Button size="small">Пропущенные заявки ({skipped.length})</Button>
+      </Popover>}
+    </Space>
     {rows && (rows.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Записей нет" /> :
       <Table<Record<string, unknown>> className="assistant-table" size="small" rowKey={(_, index) => String(index)} dataSource={rows}
         tableLayout="fixed" scroll={{ x: keys.reduce((width, key) => width + (isMaterialList(key) ? 200 : 108), 0) }}
@@ -341,6 +349,8 @@ export function AssistantPage({ state, reload }: { state: StateDto | null; reloa
   const [text, setText] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [historyLoaded, setHistoryLoaded] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const [attachment, setAttachment] = useState<unknown>();
   const [filename, setFilename] = useState('');
   const [selectedDraft, setSelectedDraft] = useState<string | null | undefined>();
@@ -360,7 +370,10 @@ export function AssistantPage({ state, reload }: { state: StateDto | null; reloa
       if (!active) return;
       setActions(definitions);
       const recent = await request<Job[]>('jobs');
-      if (active) setJobs(current => [...current, ...recent.filter(job => !current.some(other => other.id === job.id))]);
+      if (active) {
+        setJobs(current => [...current, ...recent.filter(job => !current.some(other => other.id === job.id))]);
+        setHistoryLoaded(true);
+      }
     }).catch(failure => { if (active) setError((failure as Error).message); });
     return () => { active = false; };
   }, []);
@@ -390,6 +403,7 @@ export function AssistantPage({ state, reload }: { state: StateDto | null; reloa
   }
 
   async function send(input: InputBody, continuation?: string) {
+    if (clearing) return;
     setBusy(true);
     setError('');
     try {
@@ -401,17 +415,37 @@ export function AssistantPage({ state, reload }: { state: StateDto | null; reloa
     finally { setBusy(false); }
   }
 
+  async function clearHistory() {
+    setClearing(true);
+    setError('');
+    try {
+      await request<void>('history', undefined, 'DELETE');
+      setJobs([]);
+      setSelectedDraft(undefined);
+    } catch (failure) { setError((failure as Error).message); }
+    finally { setClearing(false); }
+  }
+
   return <div className="page-content assistant-page">
     <div className="page-heading"><div>
       <Typography.Title level={2}>Чат диспетчера</Typography.Title>
       <Typography.Text type="secondary">Заявки, материалы, остатки и перевозки</Typography.Text>
-    </div></div>
+    </div>
+      <Popconfirm title="Очистить историю чата?"
+        description="Все сообщения, результаты и черновики этого чата будут удалены."
+        okText="Очистить" cancelText="Отмена" okButtonProps={{ danger: true }}
+        onConfirm={clearHistory} disabled={!historyLoaded || !jobs.length || busy || clearing}>
+        <Button danger icon={<DeleteOutlined />} loading={clearing} disabled={!historyLoaded || !jobs.length || busy}>
+          Очистить историю
+        </Button>
+      </Popconfirm>
+    </div>
     {error && <Alert className="notice" type="error" showIcon message={error} />}
     <Card size="small" className="assistant-compose">
       {activeDraft && <Alert className="notice" type="info" showIcon
         message={`Дополняете черновик «${activeAction?.label ?? 'Действие'}»`}
         action={<Button size="small" onClick={() => setSelectedDraft(null)}>Новая команда</Button>} />}
-      <Form onFinish={() => void send({ text: text.trim(), attachment }, activeDraft?.id)}>
+      <Form disabled={clearing} onFinish={() => void send({ text: text.trim(), attachment }, activeDraft?.id)}>
         <Input.TextArea ref={composer} aria-label="Команда диспетчера"
           placeholder={activeDraft ? 'Например, добавь ещё ONT, 2 и CORD, 5' : 'Например, покажи свободные ONT или создай заявку R105'}
           value={text} onChange={event => setText(event.target.value)} rows={3} maxLength={2000}

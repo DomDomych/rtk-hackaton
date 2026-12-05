@@ -139,6 +139,7 @@ func (a App) Handler() http.Handler {
 		}
 		respond(w, 200, jobs)
 	})
+	mux.HandleFunc("DELETE /api/assistant/history", a.clearHistory)
 	mux.HandleFunc("GET /api/assistant/jobs/{id}", func(w http.ResponseWriter, r *http.Request) {
 		job, err := a.Store.Get(r.Context(), owner(w, r), r.PathValue("id"))
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -167,6 +168,20 @@ func (a App) Handler() http.Handler {
 	mux.HandleFunc("POST /api/assistant/jobs/{id}/confirm", a.enqueue)
 	mux.HandleFunc("POST /api/assistant/jobs/{id}/continue", a.enqueue)
 	return mux
+}
+
+func (a App) clearHistory(w http.ResponseWriter, r *http.Request) {
+	err := a.Store.ClearHistory(r.Context(), owner(w, r))
+	switch {
+	case errors.Is(err, ErrHistoryBusy):
+		respond(w, http.StatusConflict, map[string]string{"error": "Дождитесь завершения команд и повторите очистку истории"})
+	case err != nil:
+		log.Printf("assistant clear history: %v", err)
+		respond(w, http.StatusServiceUnavailable, map[string]string{"error": "Не удалось очистить историю. Повторите попытку"})
+	default:
+		w.Header().Set("Cache-Control", "no-store")
+		w.WriteHeader(http.StatusNoContent)
+	}
 }
 
 func (a App) enqueue(w http.ResponseWriter, r *http.Request) {

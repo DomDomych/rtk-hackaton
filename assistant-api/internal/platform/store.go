@@ -42,6 +42,9 @@ type Task struct {
 
 var ErrLimit = errors.New("active task limit")
 var ErrDraft = errors.New("draft unavailable")
+var ErrHistoryBusy = errors.New("assistant history has active tasks")
+
+const enqueueLock int64 = 1875417623
 
 func (s Store) Init(ctx context.Context) error {
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
@@ -73,7 +76,7 @@ CREATE INDEX IF NOT EXISTS assistant_job_thread ON assistant_job(owner,thread_id
 func (s Store) Enqueue(ctx context.Context, owner, parent string, input assistant.Input, continuation bool) (Job, error) {
 	var job Job
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(1875417623)`); err != nil {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, enqueueLock); err != nil {
 			return err
 		}
 		kind := "interpret"
@@ -203,6 +206,23 @@ func (s Store) History(ctx context.Context, owner, threadID string) ([]HistoryEn
 		entries = append(entries, entry)
 	}
 	return entries, rows.Err()
+}
+
+func (s Store) ClearHistory(ctx context.Context, owner string) error {
+	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, enqueueLock); err != nil {
+			return err
+		}
+		var active bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM assistant_job WHERE owner=$1 AND status IN ('queued','running'))`, owner).Scan(&active); err != nil {
+			return err
+		}
+		if active {
+			return ErrHistoryBusy
+		}
+		_, err := tx.Exec(ctx, `DELETE FROM assistant_job WHERE owner=$1`, owner)
+		return err
+	})
 }
 
 func (s Store) PublishNext(ctx context.Context, publish func(context.Context, string, string) error) (bool, error) {
