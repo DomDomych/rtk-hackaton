@@ -60,7 +60,7 @@ function DataView({ data }: { data: Record<string, unknown> }) {
     <Space wrap>{Object.entries(data).filter(([key]) => key !== entry?.[0] && columns[key]).map(([key, value]) =>
       <Tag key={key}>{columns[key]} {printable(value)}</Tag>)}</Space>
     {rows && (rows.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Записей нет" /> :
-      <Table size="small" rowKey={(_, index) => String(index)} dataSource={rows}
+      <Table<Record<string, unknown>> size="small" rowKey={(_, index) => String(index)} dataSource={rows}
         scroll={{ x: 'max-content' }} pagination={{ pageSize: 8, hideOnSinglePage: true }}
         columns={keys.map(key => ({ title: columns[key], dataIndex: key, render: printable,
           sorter: (a, b) => printable(a[key]).localeCompare(printable(b[key]), "ru", { numeric: true }) }))} />)}

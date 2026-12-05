@@ -140,7 +140,11 @@ services:
   embeddings:
     profiles: ["assistant"]
     image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.10
-    command: ["--model-id", "intfloat/multilingual-e5-small"]
+    command: ["--model-id", "intfloat/multilingual-e5-small", "--tokenization-workers", "2", "--max-concurrent-requests", "16", "--max-batch-tokens", "2048"]
+    cpus: 2.0
+    environment:
+      OMP_NUM_THREADS: "2"
+      RAYON_NUM_THREADS: "2"
     volumes:
       - embeddings-data:/data
 
