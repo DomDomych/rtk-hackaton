@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "logistics.plan.requested.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["jobId", "datasetId", "requestId", "requestedAt", "traceId"],
+  "properties": {
+    "jobId": {"type": "string", "minLength": 1},
+    "datasetId": {"type": "string", "minLength": 1},
+    "requestId": {"type": "string", "minLength": 1},
+    "requestedAt": {"type": "string", "format": "date-time"},
+    "traceId": {"type": "string", "minLength": 1}
+  }
+}

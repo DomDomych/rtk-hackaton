@@ -1,0 +1,115 @@
+import { createReadStream } from 'node:fs';
+import { stat } from 'node:fs/promises';
+import { createServer, request } from 'node:http';
+import { extname, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const staticRoot = resolve(fileURLToPath(new URL('./dist', import.meta.url)));
+const gateway = new URL(process.env.GATEWAY_URL ?? 'http://api-gateway:8080');
+const port = Number(process.env.PORT ?? 3000);
+const mime = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+};
+
+if (gateway.protocol !== 'http:') {
+  throw new Error('GATEWAY_URL must use internal HTTP');
+}
+
+function proxy(req, res) {
+  const headers = { ...req.headers, host: gateway.host };
+  delete headers.connection;
+  delete headers.upgrade;
+
+  const upstream = request({
+    hostname: gateway.hostname,
+    port: gateway.port || 80,
+    method: req.method,
+    path: req.url,
+    headers,
+  }, (response) => {
+    res.writeHead(response.statusCode ?? 502, response.headers);
+    response.on('error', () => res.destroy());
+    response.pipe(res);
+  });
+
+  upstream.setTimeout(20_000, () => upstream.destroy(new Error('Gateway timeout')));
+  upstream.on('error', () => {
+    if (res.headersSent) {
+      res.destroy();
+      return;
+    }
+    res.writeHead(502, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: {
+      code: 'GATEWAY_UNAVAILABLE',
+      message: 'Шлюз API недоступен',
+      requestId: '',
+    } }));
+  });
+  res.on('close', () => {
+    if (!res.writableEnded) upstream.destroy();
+  });
+  req.on('error', () => upstream.destroy());
+  req.pipe(upstream);
+}
+
+async function serveFile(req, res, pathname) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    res.writeHead(405, { allow: 'GET, HEAD' }).end();
+    return;
+  }
+
+  const file = resolve(staticRoot, '.' + pathname);
+  if (file !== staticRoot && !file.startsWith(staticRoot + sep)) {
+    res.writeHead(404).end();
+    return;
+  }
+
+  let selected = file;
+  let info = await stat(selected).catch(() => null);
+  if (!info?.isFile() && !extname(pathname)) {
+    selected = resolve(staticRoot, 'index.html');
+    info = await stat(selected).catch(() => null);
+  }
+  if (!info?.isFile()) {
+    res.writeHead(404).end();
+    return;
+  }
+
+  res.writeHead(200, {
+    'content-type': mime[extname(selected)] ?? 'application/octet-stream',
+    'content-length': info.size,
+    'x-content-type-options': 'nosniff',
+  });
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
+  const stream = createReadStream(selected);
+  stream.on('error', () => res.destroy());
+  res.on('close', () => stream.destroy());
+  stream.pipe(res);
+}
+
+createServer((req, res) => {
+  if (req.url.startsWith('/api/')) {
+    proxy(req, res);
+    return;
+  }
+
+  let pathname;
+  try {
+    pathname = decodeURIComponent(new URL(req.url, 'http://frontend').pathname);
+  } catch {
+    res.writeHead(400).end();
+    return;
+  }
+  serveFile(req, res, pathname).catch(() => {
+    if (res.headersSent) res.destroy();
+    else res.writeHead(500).end();
+  });
+}).listen(port, '0.0.0.0');

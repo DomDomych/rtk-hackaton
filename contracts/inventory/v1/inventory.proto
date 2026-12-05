@@ -1,0 +1,99 @@
+syntax = "proto3";
+
+package inventory.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "rtk-hackaton/contracts/inventory/v1;inventoryv1";
+
+service InventoryService {
+  rpc GetPlanningSnapshot(GetPlanningSnapshotRequest) returns (PlanningSnapshot);
+  rpc DispatchPlan(DispatchPlanRequest) returns (DispatchResult);
+  rpc GetDispatchByPlanID(GetDispatchByPlanIDRequest) returns (DispatchResult);
+}
+
+message GetPlanningSnapshotRequest {
+  string dataset_id = 1;
+  string request_id = 2;
+}
+
+message PlanningSnapshot {
+  string dataset_id = 1;
+  string version = 2;
+  string request_id = 3;
+  repeated Warehouse warehouses = 4;
+  repeated StockItem free_stock = 5;
+  repeated PlanningRequest waiting_requests = 6;
+  repeated Route routes = 7;
+}
+
+message DispatchPlanRequest {
+  string plan_id = 1;
+  string dataset_id = 2;
+  string version = 3;
+  string request_id = 4;
+  google.protobuf.Timestamp expires_at = 5;
+  repeated ItemQuantity local_holds = 6;
+  repeated Transfer transfers = 7;
+}
+
+message GetDispatchByPlanIDRequest {
+  string plan_id = 1;
+}
+
+message DispatchResult {
+  repeated Shipment shipments = 1;
+  string version = 2;
+}
+
+message Warehouse {
+  string id = 1;
+  string name = 2;
+}
+
+message StockItem {
+  string warehouse_id = 1;
+  string sku = 2;
+  int64 free = 3;
+}
+
+message PlanningRequest {
+  string id = 1;
+  string warehouse_id = 2;
+  int32 priority = 3;
+  repeated ItemQuantity items = 4;
+}
+
+message ItemQuantity {
+  string sku = 1;
+  int64 quantity = 2;
+}
+
+message Route {
+  string from_warehouse_id = 1;
+  string to_warehouse_id = 2;
+  int64 cost_per_unit_kopecks = 3;
+  int64 duration_minutes = 4;
+}
+
+message Transfer {
+  string from_warehouse_id = 1;
+  string to_warehouse_id = 2;
+  repeated string path_warehouse_ids = 3;
+  repeated ItemQuantity items = 4;
+  int64 cost_kopecks = 5;
+  int64 duration_minutes = 6;
+}
+
+message Shipment {
+  string id = 1;
+  string plan_id = 2;
+  string request_id = 3;
+  string from_warehouse_id = 4;
+  string to_warehouse_id = 5;
+  repeated string path_warehouse_ids = 6;
+  repeated ItemQuantity items = 7;
+  int64 cost_kopecks = 8;
+  google.protobuf.Timestamp expected_arrival_at = 9;
+  string status = 10;
+}
