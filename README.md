@@ -40,7 +40,7 @@ Docker демонстрация mock: `docker build -f frontend/Dockerfile --bui
 
 ## Командная интеграция
 
-- [Черновой HTTP контракт](docs/API.md), [контракт складов и логистики](docs/MULTI_WAREHOUSE.md), [вопросы и чеклист](docs/HANDOFF.md).
+- [Черновой HTTP контракт](docs/API.md), [контракт складов и логистики](docs/MULTI_WAREHOUSE.md), [вопросы и чеклист](docs/HANDOFF.md), [фактически выполненные проверки](docs/VERIFICATION.md).
 - Владельцы Go: `cmd/server`, `internal/domain`, `internal/backend`, `internal/warehouse`, `logistics`. Эти каталоги пока не созданы на `main`. Mock не является финальным backend.
 - Резервный Go backend, если подготовлен, находится только в локальной ветке `rescue/mvp`; его код не следует автоматически сливать с работой команды.
 - `origin` уже настроен. После ревью локальной основы владелец может выполнить `git push -u origin main`; этот шаг не выполняется автоматически.

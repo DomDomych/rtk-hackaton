@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
-import { Alert, Button, Card, Col, Empty, Input, Modal, Row, Select, Space, Spin, Statistic, Table, Tag, Typography, Upload, message } from 'antd';
-import { DownloadOutlined, FileAddOutlined, InboxOutlined, ReloadOutlined } from '@ant-design/icons';
+import { Alert, Button, Card, Col, Empty, Input, Modal, Row, Select, Space, Spin, Statistic, Table, Tag, Typography, message } from 'antd';
+import { DownloadOutlined, FileAddOutlined, InboxOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import type { DispatcherApi, RequestDto, StateDto } from '../types';
 import { MaterialList } from '../components/MaterialList';
@@ -19,6 +19,7 @@ export function RequestsPage({ api, state, setState, loading, setLoading, reload
   const [selected, setSelected] = useState<RequestDto | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [messageApi, contextHolder] = message.useMessage();
+  const [modal, modalContextHolder] = Modal.useModal();
 
   const requests = useMemo(() => (state?.requests || []).filter(r =>
     (statusFilter === 'all' || r.status === statusFilter) && (!materialFilter || Object.keys(r.items).some(sku => sku.toLowerCase().includes(materialFilter.toLowerCase())))
@@ -47,7 +48,7 @@ export function RequestsPage({ api, state, setState, loading, setLoading, reload
   }
 
   function confirmCancel(id: string) {
-    Modal.confirm({ title: `Отменить резерв ${id}?`, content: 'Материалы вернутся на склад и будут предложены ожидающим заявкам. Другие резервы сохранятся.', okText: 'Отменить резерв', cancelText: 'Назад', okButtonProps: { danger: true }, onOk: () => cancel(id) });
+    modal.confirm({ title: `Отменить резерв ${id}?`, content: 'Материалы вернутся на склад и будут предложены ожидающим заявкам. Другие резервы сохранятся.', okText: 'Отменить резерв', cancelText: 'Назад', okButtonProps: { danger: true }, onOk: () => cancel(id) });
   }
 
   async function download() {
@@ -55,8 +56,8 @@ export function RequestsPage({ api, state, setState, loading, setLoading, reload
     try {
       const blob = await api.exportResult();
       const url = URL.createObjectURL(blob);
-      const a = document.createElement('a'); a.href = url; a.download = mode === 'mock' ? 'mock-result.json' : 'result.json'; a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      const a = document.createElement('a'); a.href = url; a.download = mode === 'mock' ? 'mock-result.json' : 'result.json'; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
       messageApi.success('JSON скачан');
     } catch (e) { setError((e as Error).message); }
     finally { setLoading(false); }
@@ -74,10 +75,11 @@ export function RequestsPage({ api, state, setState, loading, setLoading, reload
   const counts = { reserved: state?.requests.filter(r => r.status === 'reserved').length || 0, waiting: state?.requests.filter(r => r.status === 'waiting').length || 0, cancelled: state?.requests.filter(r => r.status === 'cancelled').length || 0 };
   return <div className="page-content">
     {contextHolder}
+    {modalContextHolder}
     <div className="page-heading"><div><div className="eyebrow">РАБОЧЕЕ МЕСТО ДИСПЕТЧЕРА</div><Title level={2}>Монтажные заявки</Title><Text type="secondary">Распределение материалов и контроль свободных остатков</Text></div><Tag className="mode-tag" color={mode === 'mock' ? 'purple' : 'blue'}>{mode === 'mock' ? 'СИМУЛЯЦИЯ · MOCK' : 'СЕРВЕР · HTTP'}</Tag></div>
     {mode === 'mock' && <Alert className="notice" type="info" showIcon message="Демонстрационный режим" description="Расчёт выполняется локально. Формат скачиваемого JSON предварительный и не является эталоном организаторов." />}
     {error && <Alert className="notice" type="error" showIcon message="Операция не выполнена" description={error} action={<Button size="small" onClick={() => { setError(''); reload(); }}>Обновить</Button>} />}
-    <Card className="toolbar-card"><div className="toolbar"><div><div className="eyebrow">ТЕКУЩИЙ НАБОР</div><strong>{state?.loaded ? fileName : 'Набор не загружен'}</strong><div className="muted small">{state?.loaded ? `Версия ${state.revision} · данные текущего сеанса` : 'Загрузите JSON, чтобы распределить материалы'}</div></div><Space wrap>
+    <Card className="toolbar-card"><div className="toolbar"><div><div className="eyebrow">ТЕКУЩИЙ НАБОР</div><strong>{state?.loaded ? (fileName === 'Набор не загружен' ? 'Набор сервера' : fileName) : 'Набор не загружен'}</strong><div className="muted small">{state?.loaded ? `Версия ${state.revision} · данные текущего сеанса` : 'Загрузите JSON, чтобы распределить материалы'}</div></div><Space wrap>
       <input ref={inputRef} type="file" accept=".json,application/json" className="visually-hidden" onChange={e => { const f = e.target.files?.[0]; if (f) void importFile(f); }} />
       <Button icon={<FileAddOutlined />} onClick={() => inputRef.current?.click()} loading={loading}>Загрузить JSON</Button>
       {mode === 'mock' && <Button onClick={loadDemo} disabled={loading}>Загрузить демо</Button>}
