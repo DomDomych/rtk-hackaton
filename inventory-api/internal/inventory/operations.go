@@ -1,6 +1,10 @@
 package inventory
 
 func (s *Service) CreateRequest(request Request, expectedVersion string) (StateView, error) {
+	return s.CreateRequestWithMaterials(request, nil, expectedVersion)
+}
+
+func (s *Service) CreateRequestWithMaterials(request Request, fresh []NewRequestItem, expectedVersion string) (StateView, error) {
 	var view StateView
 	_, err := s.write(func(tx *Tx) error {
 		if err := tx.checkVersion(expectedVersion); err != nil {
@@ -10,13 +14,29 @@ func (s *Service) CreateRequest(request Request, expectedVersion string) (StateV
 			return err
 		}
 		if _, exists := tx.Request(request.ID); exists {
-			return newError(CodeConflict, "Заявка с таким идентификатором уже существует")
+			return newError(CodeRequestExists, "Заявка с таким номером уже существует")
 		}
 		if _, exists := tx.Warehouse(request.WarehouseID); !exists {
 			return newError(CodeWarehouseNotFound, "Склад не найден")
 		}
 		if err := validatePriority(request.Priority); err != nil {
 			return err
+		}
+		if len(request.Items)+len(fresh) > maxItemsPerList {
+			return validationError("Слишком много материалов в заявке")
+		}
+		request.Items = cloneItems(request.Items)
+		for _, item := range request.Items {
+			if err := tx.requireMaterial(item.SKU); err != nil {
+				return err
+			}
+		}
+		for _, item := range fresh {
+			material, err := tx.createMaterial("MAT-"+s.newID(), item.Name)
+			if err != nil {
+				return err
+			}
+			request.Items = append(request.Items, ItemQuantity{SKU: material.SKU, Quantity: item.Quantity})
 		}
 		if _, err := validateItems("items", request.Items); err != nil {
 			return err
@@ -73,6 +93,9 @@ func (s *Service) SetStock(warehouseID, sku string, onHand int64, expectedVersio
 			return newError(CodeWarehouseNotFound, "Склад не найден")
 		}
 		if err := validateIdentifier("sku", sku); err != nil {
+			return err
+		}
+		if err := tx.requireMaterial(sku); err != nil {
 			return err
 		}
 		if onHand < 0 || onHand > maxStockQuantity {

@@ -64,12 +64,13 @@ type stockDTO struct {
 }
 
 type stateViewDTO struct {
-	DatasetID  string         `json:"datasetId"`
-	Version    string         `json:"version"`
-	Mode       string         `json:"mode"`
-	Warehouses []warehouseDTO `json:"warehouses"`
-	Requests   []requestDTO   `json:"requests"`
-	Stock      []stockDTO     `json:"stock"`
+	Materials  []inventory.Material `json:"materials"`
+	DatasetID  string               `json:"datasetId"`
+	Version    string               `json:"version"`
+	Mode       string               `json:"mode"`
+	Warehouses []warehouseDTO       `json:"warehouses"`
+	Requests   []requestDTO         `json:"requests"`
+	Stock      []stockDTO           `json:"stock"`
 }
 
 type routeDTO struct {
@@ -89,9 +90,11 @@ type routeResponse struct {
 }
 
 type putRouteRequest struct {
-	CostPerUnitKopecks *int64 `json:"costPerUnitKopecks"`
-	DurationMinutes    *int64 `json:"durationMinutes"`
-	ExpectedVersion    string `json:"expectedVersion"`
+	FromWarehouseID    *string `json:"fromWarehouseId"`
+	ToWarehouseID      *string `json:"toWarehouseId"`
+	CostPerUnitKopecks *int64  `json:"costPerUnitKopecks"`
+	DurationMinutes    *int64  `json:"durationMinutes"`
+	ExpectedVersion    string  `json:"expectedVersion"`
 }
 
 type stockReceiptRequest struct {
@@ -105,11 +108,17 @@ type setStockRequest struct {
 }
 
 type createRequestBody struct {
-	ID              string    `json:"id"`
-	WarehouseID     string    `json:"warehouseId"`
-	Priority        int32     `json:"priority"`
-	Items           []itemDTO `json:"items"`
-	ExpectedVersion string    `json:"expectedVersion"`
+	ID              string       `json:"id"`
+	WarehouseID     string       `json:"warehouseId"`
+	Priority        int32        `json:"priority"`
+	Items           []itemDTO    `json:"items"`
+	NewItems        []newItemDTO `json:"newItems"`
+	ExpectedVersion string       `json:"expectedVersion"`
+}
+
+type newItemDTO struct {
+	Name     string `json:"name"`
+	Quantity int64  `json:"quantity"`
 }
 
 type shipmentDTO struct {
@@ -139,10 +148,13 @@ type cancelRequest struct {
 }
 
 type multiImportRequest struct {
-	Warehouses []warehouseDTO  `json:"warehouses"`
-	Stock      []importStock   `json:"stock"`
-	Requests   []importRequest `json:"requests"`
-	Routes     []routeDTO      `json:"routes"`
+	DatasetID  string               `json:"datasetId"`
+	Version    string               `json:"version"`
+	Materials  []inventory.Material `json:"materials"`
+	Warehouses []warehouseDTO       `json:"warehouses"`
+	Stock      []importStock        `json:"stock"`
+	Requests   []importRequest      `json:"requests"`
+	Routes     []routeDTO           `json:"routes"`
 }
 
 type importStock struct {
@@ -153,6 +165,8 @@ type importStock struct {
 }
 
 type importRequest struct {
+	Status      string          `json:"status"`
+	Shortages   []itemDTO       `json:"shortages"`
 	ID          string          `json:"id"`
 	WarehouseID string          `json:"warehouseId"`
 	Priority    int32           `json:"priority"`
@@ -181,6 +195,7 @@ func fromItemDTOs(items []itemDTO) []inventory.ItemQuantity {
 
 func toStateView(view inventory.StateView) stateViewDTO {
 	result := stateViewDTO{
+		Materials:  view.Materials,
 		DatasetID:  view.DatasetID,
 		Version:    view.Version,
 		Mode:       view.Mode,
@@ -248,6 +263,7 @@ func toShipmentDTO(shipment inventory.Shipment) shipmentDTO {
 
 func (request multiImportRequest) dataset() (inventory.Dataset, error) {
 	dataset := inventory.Dataset{
+		Materials:  request.Materials,
 		Warehouses: make([]inventory.Warehouse, 0, len(request.Warehouses)),
 		Stock:      make([]inventory.StockItem, 0, len(request.Stock)),
 		Requests:   make([]inventory.Request, 0, len(request.Requests)),

@@ -16,6 +16,7 @@ type Store struct {
 }
 
 type storeState struct {
+	materials     map[string]Material
 	datasetID     string
 	version       int64
 	mode          string
@@ -51,6 +52,7 @@ type Tx struct {
 
 func NewStore() *Store {
 	return &Store{state: &storeState{
+		materials:     make(map[string]Material),
 		version:       0,
 		mode:          ModeMulti,
 		warehouses:    make(map[string]Warehouse),
@@ -231,6 +233,17 @@ func (tx *Tx) PutRoute(route Route) {
 		delete(tx.state.routes, key)
 	})
 	tx.state.routes[key] = route
+}
+
+func (tx *Tx) DeleteRoute(from, to string) bool {
+	key := routeKey{FromWarehouseID: from, ToWarehouseID: to}
+	previous, found := tx.state.routes[key]
+	if !found {
+		return false
+	}
+	tx.recordUndo(func() { tx.state.routes[key] = previous })
+	delete(tx.state.routes, key)
+	return true
 }
 
 func (tx *Tx) Request(id string) (Request, bool) {

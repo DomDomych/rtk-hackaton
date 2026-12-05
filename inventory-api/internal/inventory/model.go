@@ -110,6 +110,7 @@ type Snapshot struct {
 }
 
 type Dataset struct {
+	Materials  []Material
 	ID         string
 	Mode       string
 	Warehouses []Warehouse

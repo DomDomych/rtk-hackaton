@@ -47,21 +47,37 @@ export function RequestDetail({ request, state, api, onClose, setState, reload }
     return () => clearInterval(timer);
   }, [api, job?.jobId, job?.status]);
 
-  async function act(name: string, operation: () => Promise<StateDto>, success: string) {
-    setBusy(name); setError('');
-    try { setState(await operation()); messages.success(success); }
-    catch (failure) { setError((failure as Error).message); await reload(); }
-    finally { setBusy(''); }
-  }
-
-  function confirmCancel() {
+  function confirmChange(action: 'cancel' | 'complete') {
     if (!request || !state) return;
-    modal.confirm({ title: `Отменить заявку ${request.id}?`, content: 'Резерв будет освобождён, а ожидающие заявки пересчитаны.', okText: 'Отменить заявку', cancelText: 'Назад', okButtonProps: { danger: true }, onOk: () => act('cancel', () => api.cancelRequest(request.id, state.version), 'Заявка отменена') });
-  }
-
-  function confirmComplete() {
-    if (!request || !state) return;
-    modal.confirm({ title: `Отметить заявку ${request.id} выполненной?`, content: 'Материалы будут списаны из резерва и складского остатка. Действие нельзя отменить.', okText: 'Завершить', cancelText: 'Назад', onOk: () => act('complete', () => api.completeRequest(request.id, state.version), 'Заявка выполнена') });
+    const cancel = action === 'cancel';
+    const description = cancel
+      ? 'Резерв будет освобождён, а ожидающие заявки пересчитаны.'
+      : 'Материалы будут списаны из резерва и складского остатка. Действие нельзя отменить.';
+    const dialog = modal.confirm({
+      title: cancel ? `Отменить заявку ${request.id}?` : `Отметить заявку ${request.id} выполненной?`,
+      content: description,
+      okText: cancel ? 'Отменить заявку' : 'Завершить',
+      cancelText: 'Назад',
+      okButtonProps: { danger: cancel },
+      onOk: async () => {
+        setBusy(action);
+        setError('');
+        try {
+          const updated = cancel
+            ? await api.cancelRequest(request.id, state.version)
+            : await api.completeRequest(request.id, state.version);
+          setState(updated);
+          messages.success(cancel ? 'Заявка отменена' : 'Заявка выполнена');
+        } catch (failure) {
+          const detail = (failure as Error).message;
+          dialog.update({ content: <><p>{description}</p><Alert showIcon type="error" message={detail} /></> });
+          await reload();
+          return Promise.reject(failure);
+        } finally {
+          setBusy('');
+        }
+      },
+    });
   }
 
   async function startPlan() {
@@ -93,17 +109,19 @@ export function RequestDetail({ request, state, api, onClose, setState, reload }
     finally { setBusy(''); }
   }
 
+  const materialNames = new Map(state?.materials.map(({ sku, name }) => [sku, name]));
+
   return <Drawer title={request ? `Заявка ${request.id}` : ''} open={!!request} onClose={onClose} width="min(760px, 100vw)" destroyOnClose>{holder}{modalHolder}{request && <div className="request-detail">
     <div className="request-detail-intro"><Tag color={request.status === 'completed' ? 'success' : request.status === 'cancelled' ? 'default' : request.status === 'reserved' ? 'cyan' : 'orange'}>{statusNames[request.status]}</Tag><Text type="secondary">Приоритет {request.priority} · {warehouseName(request.warehouseId)}</Text></div>
     {error && <Alert showIcon type="error" className="notice" message={error} />}
-    <Card size="small" title="Материалы заявки"><div className="request-detail-grid"><div><Text type="secondary">Нужно</Text><MaterialList items={request.items} /></div><div><Text type="secondary">Не хватает</Text><MaterialList items={request.shortages} deficit empty="Всё собрано" /></div></div></Card>
+    <Card size="small" title="Материалы заявки"><div className="request-detail-grid"><div><Text type="secondary">Нужно</Text><MaterialList names={materialNames} items={request.items} /></div><div><Text type="secondary">Не хватает</Text><MaterialList names={materialNames} items={request.shortages} deficit empty="Всё собрано" /></div></div></Card>
     <Space wrap className="request-actions">
-      {request.status === 'reserved' && <Button type="primary" loading={busy === 'complete'} disabled={!!busy} onClick={confirmComplete}>Отметить выполненной</Button>}
-      {request.status !== 'cancelled' && request.status !== 'completed' && <Button danger loading={busy === 'cancel'} disabled={!!busy} onClick={confirmCancel}>Отменить заявку</Button>}
+      {request.status === 'reserved' && <Button type="primary" loading={busy === 'complete'} disabled={!!busy} onClick={() => confirmChange('complete')}>Отметить выполненной</Button>}
+      {request.status !== 'cancelled' && request.status !== 'completed' && <Button danger loading={busy === 'cancel'} disabled={!!busy} onClick={() => confirmChange('cancel')}>Отменить заявку</Button>}
     </Space>
     {request.status === 'waiting' && <Card className="section-row" title="Как получить недостающие материалы" size="small"><p className="muted">Расчёт найдёт варианты перевозки с других складов и покажет стоимость и время.</p><Button type="primary" loading={busy === 'plan'} disabled={!!busy || !state?.datasetId || job?.status === 'queued' || job?.status === 'running' || (job?.status === 'completed' && !!job.plans?.some(plan => Date.parse(plan.expiresAt) > Date.now()))} onClick={() => void startPlan()}>{job?.status === 'queued' || job?.status === 'running' ? 'Расчёт уже идёт' : job?.status === 'completed' && job.plans?.some(plan => Date.parse(plan.expiresAt) > Date.now()) ? 'Готовые планы ниже' : job?.status === 'completed' ? 'Рассчитать заново' : 'Сформировать план перевозки'}</Button>
-      {job && <div className="section-row"><Tag color={job.status === 'failed' ? 'error' : job.status === 'completed' ? 'success' : 'processing'}>{job.status === 'queued' ? 'В очереди' : job.status === 'running' ? 'Рассчитывается' : job.status === 'completed' ? 'Планы готовы' : 'Ошибка расчёта'}</Tag>{job.status === 'failed' && <p className="footnote">Расчёт не выполнен. Попробуйте снова.</p>}{job.status === 'completed' && (job.plans?.length ? <div className="request-plan-list">{job.plans.map(plan => <Card key={plan.planId} size="small" title={planNames[plan.strategy]}><p><strong>{(plan.totalCostKopecks / 100).toFixed(2)} ₽</strong> · {plan.readyInMinutes} мин</p><ul>{plan.transfers.map((transfer, index) => <li key={index}>{transfer.items.map(item => `${item.sku} × ${item.quantity}`).join(', ')}: {transfer.pathWarehouseIds.map(warehouseName).join(' → ')}</li>)}</ul><Button disabled={!!busy || Date.parse(plan.expiresAt) <= Date.now()} loading={busy === plan.planId} onClick={() => void dispatch(plan)}>Отправить по этому плану</Button></Card>)}</div> : <Empty description="Планов нет: не хватает запасов или маршрутов" />)}</div>}
+      {job && <div className="section-row"><Tag color={job.status === 'failed' ? 'error' : job.status === 'completed' ? 'success' : 'processing'}>{job.status === 'queued' ? 'В очереди' : job.status === 'running' ? 'Рассчитывается' : job.status === 'completed' ? 'Планы готовы' : 'Ошибка расчёта'}</Tag>{job.status === 'failed' && <p className="footnote">Расчёт не выполнен. Попробуйте снова.</p>}{job.status === 'completed' && (job.plans?.length ? <div className="request-plan-list">{job.plans.map(plan => <Card key={plan.planId} size="small" title={planNames[plan.strategy]}><p><strong>{(plan.totalCostKopecks / 100).toFixed(2)} ₽</strong> · {plan.readyInMinutes} мин</p><ul>{plan.transfers.map((transfer, index) => <li key={index}>{transfer.items.map(item => `${materialNames.get(item.sku) ?? item.sku} × ${item.quantity}`).join(', ')}: {transfer.pathWarehouseIds.map(warehouseName).join(' → ')}</li>)}</ul><Button disabled={!!busy || Date.parse(plan.expiresAt) <= Date.now()} loading={busy === plan.planId} onClick={() => void dispatch(plan)}>Отправить по этому плану</Button></Card>)}</div> : <Empty description="Планов нет: не хватает запасов или маршрутов" />)}</div>}
     </Card>}
-    {!!shipments.length && <Card className="section-row" size="small" title="Перевозки по заявке"><div className="shipment-list">{shipments.map(shipment => <div className="shipment-item" key={shipment.id}><div><strong>{shipment.items.map(item => `${item.sku} × ${item.quantity}`).join(', ')}</strong><div className="muted small">{shipment.pathWarehouseIds.map(warehouseName).join(' → ')} · {new Date(shipment.expectedArrivalAt).toLocaleString('ru-RU')}</div></div>{shipment.status === 'received' ? <Tag color="success">Принята</Tag> : <Button type="primary" loading={busy === shipment.id} disabled={!!busy} onClick={() => void receive(shipment.id)}>Принять</Button>}</div>)}</div></Card>}
+    {!!shipments.length && <Card className="section-row" size="small" title="Перевозки по заявке"><div className="shipment-list">{shipments.map(shipment => <div className="shipment-item" key={shipment.id}><div><strong>{shipment.items.map(item => `${materialNames.get(item.sku) ?? item.sku} × ${item.quantity}`).join(', ')}</strong><div className="muted small">{shipment.pathWarehouseIds.map(warehouseName).join(' → ')} · {new Date(shipment.expectedArrivalAt).toLocaleString('ru-RU')}</div></div>{shipment.status === 'received' ? <Tag color="success">Принята</Tag> : <Button type="primary" loading={busy === shipment.id} disabled={!!busy} onClick={() => void receive(shipment.id)}>Принять</Button>}</div>)}</div></Card>}
   </div>}</Drawer>;
 }

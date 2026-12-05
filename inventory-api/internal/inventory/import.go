@@ -1,29 +1,28 @@
 package inventory
 
-import "strings"
+import (
+	"maps"
+	"slices"
+	"strings"
+)
 
 const maxStockQuantity = 1_000_000_000
 
 func (s *Service) MultiImport(input Dataset) (StateView, error) {
 	var view StateView
 	_, err := s.write(func(tx *Tx) error {
-		if len(tx.InTransitShipments()) > 0 {
-			return newError(CodeShipmentsInTransit, "Нельзя заменить набор, пока есть грузы в пути")
-		}
-		dataset, err := buildDataset(input, s.newID())
+		dataset, err := buildDataset(input, s.newID(), tx.state.warehouses)
 		if err != nil {
 			return err
 		}
-		tx.ReplaceDataset(dataset)
-		tx.allocate()
-		view = tx.StateView()
-		return nil
+		view, err = tx.mergeDataset(dataset)
+		return err
 	})
 	return view, err
 }
 
-func buildDataset(input Dataset, id string) (Dataset, error) {
-	if len(input.Warehouses) == 0 {
+func buildDataset(input Dataset, id string, existing map[string]Warehouse) (Dataset, error) {
+	if len(input.Warehouses) == 0 && len(existing) == 0 {
 		return Dataset{}, validationError("warehouses не может быть пустым")
 	}
 	if len(input.Warehouses) > maxItemsPerList {
@@ -43,10 +42,34 @@ func buildDataset(input Dataset, id string) (Dataset, error) {
 		warehouses[warehouse.ID] = Warehouse{ID: warehouse.ID, Name: strings.TrimSpace(warehouse.Name)}
 	}
 
+	if len(input.Materials) > maxItemsPerList {
+		return Dataset{}, validationError("materials содержит слишком много записей")
+	}
+	materials := make([]Material, 0, len(input.Materials))
+	materialCodes := make(map[string]bool, len(input.Materials))
+	for _, material := range input.Materials {
+		material.Name = strings.TrimSpace(material.Name)
+		if err := validateIdentifier("materials.sku", material.SKU); err != nil {
+			return Dataset{}, err
+		}
+		if err := validateName("materials.name", material.Name); err != nil {
+			return Dataset{}, err
+		}
+		if materialCodes[material.SKU] {
+			return Dataset{}, validationError("Код материала повторяется в реестре")
+		}
+		materialCodes[material.SKU] = true
+		materials = append(materials, material)
+	}
 	stock := make([]StockItem, 0, len(input.Stock))
+	warehouseExists := func(id string) bool {
+		_, incoming := warehouses[id]
+		_, known := existing[id]
+		return incoming || known
+	}
 	stockKeys := make(map[stockKey]bool, len(input.Stock))
 	for _, item := range input.Stock {
-		if _, ok := warehouses[item.WarehouseID]; !ok {
+		if !warehouseExists(item.WarehouseID) {
 			return Dataset{}, validationErrorf("Склад %s из stock не найден", item.WarehouseID)
 		}
 		if err := validateIdentifier("stock.sku", item.SKU); err != nil {
@@ -76,7 +99,7 @@ func buildDataset(input Dataset, id string) (Dataset, error) {
 			return Dataset{}, validationErrorf("Заявка %s повторяется", request.ID)
 		}
 		requestIDs[request.ID] = true
-		if _, ok := warehouses[request.WarehouseID]; !ok {
+		if !warehouseExists(request.WarehouseID) {
 			return Dataset{}, validationErrorf("Склад %s заявки %s не найден", request.WarehouseID, request.ID)
 		}
 		if err := validatePriority(request.Priority); err != nil {
@@ -97,10 +120,10 @@ func buildDataset(input Dataset, id string) (Dataset, error) {
 	routes := make([]Route, 0, len(input.Routes))
 	routeKeys := make(map[routeKey]bool, len(input.Routes))
 	for _, route := range input.Routes {
-		if _, ok := warehouses[route.FromWarehouseID]; !ok {
+		if !warehouseExists(route.FromWarehouseID) {
 			return Dataset{}, validationErrorf("Склад %s маршрута не найден", route.FromWarehouseID)
 		}
-		if _, ok := warehouses[route.ToWarehouseID]; !ok {
+		if !warehouseExists(route.ToWarehouseID) {
 			return Dataset{}, validationErrorf("Склад %s маршрута не найден", route.ToWarehouseID)
 		}
 		if route.FromWarehouseID == route.ToWarehouseID {
@@ -119,6 +142,7 @@ func buildDataset(input Dataset, id string) (Dataset, error) {
 
 	return Dataset{
 		ID:         id,
+		Materials:  materials,
 		Mode:       ModeMulti,
 		Warehouses: mapWarehouses(warehouses),
 		Stock:      stock,
@@ -129,8 +153,8 @@ func buildDataset(input Dataset, id string) (Dataset, error) {
 
 func mapWarehouses(warehouses map[string]Warehouse) []Warehouse {
 	values := make([]Warehouse, 0, len(warehouses))
-	for _, warehouse := range warehouses {
-		values = append(values, warehouse)
+	for _, id := range slices.Sorted(maps.Keys(warehouses)) {
+		values = append(values, warehouses[id])
 	}
 	return values
 }

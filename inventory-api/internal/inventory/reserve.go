@@ -11,7 +11,8 @@ const DefaultWarehouse = "default"
 
 func singleDataset(id string, input *reservation.Dataset) Dataset {
 	dataset := Dataset{ID: id, Mode: ModeSingle, Warehouses: []Warehouse{{ID: DefaultWarehouse, Name: "Основной склад"}}}
-	for sku, quantity := range input.Stock {
+	for _, sku := range slices.Sorted(maps.Keys(input.Stock)) {
+		quantity := input.Stock[sku]
 		dataset.Stock = append(dataset.Stock, StockItem{WarehouseID: DefaultWarehouse, SKU: sku, OnHand: quantity, Reserved: quantity - input.Free[sku]})
 	}
 	for _, entry := range input.Requests {
@@ -27,12 +28,9 @@ func singleDataset(id string, input *reservation.Dataset) Dataset {
 func (s *Service) ImportSingle(dataset *reservation.Dataset) (StateView, error) {
 	var view StateView
 	_, err := s.write(func(tx *Tx) error {
-		if len(tx.InTransitShipments()) > 0 {
-			return newError(CodeShipmentsInTransit, "Нельзя заменить набор, пока есть грузы в пути")
-		}
-		tx.ReplaceDataset(singleDataset(s.newID(), dataset))
-		view = tx.StateView()
-		return nil
+		var err error
+		view, err = tx.mergeDataset(singleDataset(s.newID(), dataset))
+		return err
 	})
 	return view, err
 }

@@ -17,6 +17,8 @@ const (
 )
 
 var statusByCode = map[string]int{
+	inventory.CodeRouteExists:           http.StatusConflict,
+	inventory.CodeRequestExists:         http.StatusConflict,
 	inventory.CodeInvalidRequest:        http.StatusBadRequest,
 	inventory.CodePayloadTooLarge:       http.StatusRequestEntityTooLarge,
 	inventory.CodeMethodNotAllowed:      http.StatusMethodNotAllowed,
@@ -24,6 +26,9 @@ var statusByCode = map[string]int{
 	inventory.CodeNotFound:              http.StatusNotFound,
 	inventory.CodeWarehouseNotFound:     http.StatusNotFound,
 	inventory.CodeRouteNotFound:         http.StatusNotFound,
+	inventory.CodeMaterialNotFound:      http.StatusNotFound,
+	inventory.CodeMaterialExists:        http.StatusConflict,
+	inventory.CodeMaterialInUse:         http.StatusConflict,
 	inventory.CodeRequestNotFound:       http.StatusNotFound,
 	inventory.CodeShipmentNotFound:      http.StatusNotFound,
 	inventory.CodeWarehouseExists:       http.StatusConflict,
@@ -40,6 +45,12 @@ var statusByCode = map[string]int{
 }
 
 var messageByCode = map[string]string{
+	inventory.CodeRouteExists:           "Маршрут между этими складами уже существует",
+	inventory.CodeRequestExists:         "Заявка с таким номером уже существует",
+	inventory.CodeMaterialExists:        "Материал с таким названием уже есть в реестре",
+	inventory.CodeMaterialNotFound:      "Материал не найден в реестре",
+	inventory.CodeMaterialInUse:         "Материал используется в остатках, заявках или перевозках",
+	inventory.CodeUnsupportedMediaType:  "Ожидается файл JSON",
 	inventory.CodeInvalidRequest:        "Некорректный запрос",
 	inventory.CodePayloadTooLarge:       "Файл слишком большой",
 	inventory.CodeMethodNotAllowed:      "Действие не поддерживается",
@@ -49,7 +60,7 @@ var messageByCode = map[string]string{
 	inventory.CodeRouteNotFound:         "Маршрут не найден",
 	inventory.CodeRequestNotFound:       "Заявка не найдена",
 	inventory.CodeShipmentNotFound:      "Перевозка не найдена",
-	inventory.CodeWarehouseExists:       "Склад с таким ID уже существует",
+	inventory.CodeWarehouseExists:       "Склад с таким названием или кодом уже существует",
 	inventory.CodeStaleVersion:          "Данные изменились. Обновите страницу и повторите действие",
 	inventory.CodeStalePlan:             "План устарел. Рассчитайте его заново",
 	inventory.CodePlanExpired:           "Срок действия плана истёк",

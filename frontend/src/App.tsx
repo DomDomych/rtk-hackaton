@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Button, ConfigProvider, Layout, Menu, Spin } from 'antd';
-import { AppstoreOutlined, ApartmentOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+import { AppstoreOutlined, ApartmentOutlined, DatabaseOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import type { StateDto } from './types';
 import { api } from './api/http';
 import { RequestsPage } from './pages/RequestsPage';
+import { MaterialsPage } from './pages/MaterialsPage';
 import { WarehousePage } from './pages/WarehousePage';
 
 const { Header, Sider, Content } = Layout;
@@ -28,9 +29,10 @@ export default function App() {
       <Layout className="workspace-layout"><Sider className="sidebar" width={244} breakpoint="lg" collapsedWidth="0" theme="light" collapsed={navCollapsed} onBreakpoint={setNavCollapsed} onCollapse={setNavCollapsed}><div className="nav-caption">РАБОЧЕЕ ПРОСТРАНСТВО</div><Menu mode="inline" selectedKeys={[page]} onClick={event => { if (event.key === 'create') { setCreateOpen(true); setPage('requests'); } else setPage(event.key); if (window.innerWidth < 992) setNavCollapsed(true); }} items={[
       { key: 'requests', icon: <AppstoreOutlined />, label: 'Заявки' },
       { key: 'create', icon: <PlusOutlined />, label: 'Создать заявку' },
+      { key: 'materials', icon: <DatabaseOutlined />, label: 'Реестр материалов' },
       { key: 'warehouses', icon: <ApartmentOutlined />, label: 'Склады и остатки' },
     ]} /><div className="sidebar-bottom"><span className="sidebar-accent" /><strong>XStack</strong><small>Единое рабочее место</small></div></Sider>
-      <Content className="main-content">{error && <div className="startup-error"><Alert type="error" showIcon message="Не удалось получить состояние" description={error} action={<Button icon={<ReloadOutlined />} onClick={() => void reload()}>Повторить</Button>} /></div>}{loading && !state ? <div className="initial-spin"><Spin size="large" aria-label="Подключаемся" /></div> : page === 'warehouses' ? <WarehousePage api={api} state={state} setState={setState} reload={reload} /> : <RequestsPage api={api} state={state} setState={setState} loading={loading} setLoading={setLoading} reload={reload} createOpen={createOpen} setCreateOpen={setCreateOpen} />}</Content>
+      <Content className="main-content">{error && <div className="startup-error"><Alert type="error" showIcon message="Не удалось получить состояние" description={error} action={<Button icon={<ReloadOutlined />} onClick={() => void reload()}>Повторить</Button>} /></div>}{loading && !state ? <div className="initial-spin"><Spin size="large" aria-label="Подключаемся" /></div> : page === 'materials' ? <MaterialsPage api={api} state={state} setState={setState} /> : page === 'warehouses' ? <WarehousePage api={api} state={state} setState={setState} reload={reload} /> : <RequestsPage api={api} state={state} setState={setState} loading={loading} setLoading={setLoading} reload={reload} createOpen={createOpen} setCreateOpen={setCreateOpen} />}</Content>
       </Layout></Layout>
   </ConfigProvider>;
 }

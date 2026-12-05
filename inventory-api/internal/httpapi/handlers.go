@@ -75,7 +75,20 @@ func handlePutRoute(service *inventory.Service) http.HandlerFunc {
 			CostPerUnitKopecks: *request.CostPerUnitKopecks,
 			DurationMinutes:    *request.DurationMinutes,
 		}
-		stored, version, err := service.WithContext(r.Context()).PutRoute(route, request.ExpectedVersion)
+		scoped := service.WithContext(r.Context())
+		var stored inventory.Route
+		var version string
+		var err error
+		switch {
+		case request.FromWarehouseID == nil && request.ToWarehouseID == nil:
+			stored, version, err = scoped.PutRoute(route, request.ExpectedVersion)
+		case request.FromWarehouseID == nil || request.ToWarehouseID == nil:
+			err = &inventory.Error{Code: inventory.CodeValidationFailed, Message: "Для изменения укажите оба склада"}
+		default:
+			from, to := route.FromWarehouseID, route.ToWarehouseID
+			route.FromWarehouseID, route.ToWarehouseID = *request.FromWarehouseID, *request.ToWarehouseID
+			stored, version, err = scoped.EditRoute(from, to, route, request.ExpectedVersion)
+		}
 		if err != nil {
 			writeServiceError(w, r, err)
 			return
@@ -173,9 +186,13 @@ func handleCreateRequest(service *inventory.Service) http.HandlerFunc {
 			writeServiceError(w, r, err)
 			return
 		}
-		view, err := service.WithContext(r.Context()).CreateRequest(inventory.Request{
+		fresh := make([]inventory.NewRequestItem, 0, len(request.NewItems))
+		for _, item := range request.NewItems {
+			fresh = append(fresh, inventory.NewRequestItem{Name: item.Name, Quantity: item.Quantity})
+		}
+		view, err := service.WithContext(r.Context()).CreateRequestWithMaterials(inventory.Request{
 			ID: request.ID, WarehouseID: request.WarehouseID, Priority: request.Priority, Items: fromItemDTOs(request.Items),
-		}, request.ExpectedVersion)
+		}, fresh, request.ExpectedVersion)
 		if err != nil {
 			writeServiceError(w, r, err)
 			return
@@ -210,10 +227,12 @@ func handleExportRequests(service *inventory.Service) http.HandlerFunc {
 		response := toStateView(view)
 		w.Header().Set("Content-Disposition", `attachment; filename="requests.json"`)
 		writeJSON(w, http.StatusOK, struct {
-			DatasetID string       `json:"datasetId"`
-			Version   string       `json:"version"`
-			Requests  []requestDTO `json:"requests"`
-		}{response.DatasetID, response.Version, response.Requests})
+			DatasetID  string               `json:"datasetId"`
+			Version    string               `json:"version"`
+			Warehouses []warehouseDTO       `json:"warehouses"`
+			Materials  []inventory.Material `json:"materials"`
+			Requests   []requestDTO         `json:"requests"`
+		}{response.DatasetID, response.Version, response.Warehouses, response.Materials, response.Requests})
 	}
 }
 

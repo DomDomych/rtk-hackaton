@@ -380,14 +380,20 @@ func TestEditableRequestLifecycleOverHTTP(t *testing.T) {
 	if created.Code != http.StatusCreated {
 		t.Fatalf("создание склада: %d %s", created.Code, created.Body.String())
 	}
-	stock := doJSON(t, handler, http.MethodPut, "/api/inventory/warehouses/A/stock/ONT", map[string]any{"onHand": 3, "expectedVersion": "1"})
+	material := doJSON(t, handler, http.MethodPost, "/api/inventory/materials", map[string]any{"name": "ONT", "expectedVersion": "1"})
+	if material.Code != http.StatusCreated {
+		t.Fatalf("создание материала: %d %s", material.Code, material.Body.String())
+	}
+	catalog := decode[stateViewDTO](t, material)
+	sku := catalog.Materials[0].SKU
+	stock := doJSON(t, handler, http.MethodPut, "/api/inventory/warehouses/A/stock/"+sku, map[string]any{"onHand": 3, "expectedVersion": catalog.Version})
 	if stock.Code != http.StatusOK {
 		t.Fatalf("создание остатка: %d %s", stock.Code, stock.Body.String())
 	}
 	view := decode[stateViewDTO](t, stock)
 	request := doJSON(t, handler, http.MethodPost, "/api/inventory/requests", map[string]any{
 		"id": "R1", "warehouseId": "A", "priority": 1,
-		"items": []map[string]any{{"sku": "ONT", "quantity": 2}}, "expectedVersion": view.Version,
+		"items": []map[string]any{{"sku": sku, "quantity": 2}}, "expectedVersion": view.Version,
 	})
 	if request.Code != http.StatusCreated {
 		t.Fatalf("создание заявки: %d %s", request.Code, request.Body.String())
@@ -410,7 +416,7 @@ func TestEditableRequestLifecycleOverHTTP(t *testing.T) {
 	}
 	second := doJSON(t, handler, http.MethodPost, "/api/inventory/requests", map[string]any{
 		"id": "R2", "warehouseId": "A", "priority": 1,
-		"items": []map[string]any{{"sku": "ONT", "quantity": 2}}, "expectedVersion": view.Version,
+		"items": []map[string]any{{"sku": sku, "quantity": 2}}, "expectedVersion": view.Version,
 	})
 	if second.Code != http.StatusCreated {
 		t.Fatalf("вторая заявка: %d %s", second.Code, second.Body.String())

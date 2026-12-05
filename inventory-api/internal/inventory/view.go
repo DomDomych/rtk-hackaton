@@ -1,6 +1,7 @@
 package inventory
 
 type StateView struct {
+	Materials  []Material
 	DatasetID  string
 	Version    string
 	Mode       string
@@ -32,6 +33,7 @@ func (tx *Tx) StateView() StateView {
 		})
 	}
 	return StateView{
+		Materials:  tx.Materials(),
 		DatasetID:  tx.DatasetID(),
 		Version:    tx.Version(),
 		Mode:       tx.Mode(),

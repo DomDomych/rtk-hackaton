@@ -19,6 +19,7 @@ type Persistence interface {
 }
 
 type persistedState struct {
+	Materials     []Material
 	Mode          string
 	Warehouses    []Warehouse
 	Stock         []StockItem
@@ -104,6 +105,22 @@ func restore(stored StoredState) (*Tx, error) {
 			tx.state.holds[hold.holdKey] = hold.Quantity
 		}
 	}
+	for _, material := range data.Materials {
+		tx.putMaterial(material)
+	}
+	for _, item := range tx.StockItems() {
+		tx.seedMaterial(item.SKU)
+	}
+	for _, request := range tx.Requests() {
+		for _, item := range request.Items {
+			tx.seedMaterial(item.SKU)
+		}
+	}
+	for _, shipment := range tx.Shipments() {
+		for _, item := range shipment.Items {
+			tx.seedMaterial(item.SKU)
+		}
+	}
 	tx.state.version = stored.Version
 	tx.undo = nil
 	return tx, nil
@@ -111,7 +128,8 @@ func restore(stored StoredState) (*Tx, error) {
 
 func (tx *Tx) persist() (StoredState, error) {
 	data := persistedState{
-		Mode: tx.Mode(), Warehouses: tx.Warehouses(), Stock: tx.StockItems(), Routes: tx.Routes(),
+		Materials: tx.Materials(),
+		Mode:      tx.Mode(), Warehouses: tx.Warehouses(), Stock: tx.StockItems(), Routes: tx.Routes(),
 		Requests: tx.Requests(), Shipments: tx.Shipments(), PlanShipments: tx.state.planShipments,
 	}
 	for key, quantity := range tx.state.holds {

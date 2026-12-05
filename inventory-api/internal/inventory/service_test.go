@@ -591,16 +591,25 @@ func TestCancelRequestRejectsReservedAndStaleVersion(t *testing.T) {
 	}
 }
 
-func TestMultiImportRejectsWhileShipmentsInTransit(t *testing.T) {
+func TestMultiImportKeepsShipmentsInTransit(t *testing.T) {
 	service := newTestService(t)
 	view := mustImport(t, service, standardDataset())
 	if _, err := service.Dispatch(standardPlan(view, service)); err != nil {
 		t.Fatalf("Dispatch: %v", err)
 	}
-	if _, err := service.MultiImport(standardDataset()); err == nil {
-		t.Fatal("ожидалась ошибка замены набора с грузами в пути")
-	} else {
-		assertCode(t, err, CodeShipmentsInTransit)
+	before, err := service.Shipments(string(ShipmentInTransit), "")
+	if err != nil || len(before) == 0 {
+		t.Fatalf("нет перевозок в пути: %v, %v", before, err)
+	}
+	extra := Dataset{
+		Warehouses: []Warehouse{{ID: "W4", Name: "Дополнительный склад"}},
+		Requests:   []Request{{ID: "R4", WarehouseID: "W4", Priority: 1, Items: []ItemQuantity{{SKU: "ONT", Quantity: 2}}}},
+	}
+	updated := mustImport(t, service, extra)
+	after, err := service.Shipments(string(ShipmentInTransit), "")
+	if err != nil || len(after) != len(before) || after[0].ID != before[0].ID || updated.DatasetID != view.DatasetID ||
+		len(updated.Warehouses) != len(view.Warehouses)+1 || len(updated.Requests) != len(view.Requests)+1 {
+		t.Fatalf("импорт изменил перевозки или не добавил данные: %+v, %v", updated, err)
 	}
 }
 
@@ -777,8 +786,8 @@ func TestMultiImportKeepsReceivedShipmentHistory(t *testing.T) {
 	}
 
 	reimported := mustImport(t, service, standardDataset())
-	if reimported.Version != "5" {
-		t.Fatalf("после импорта должна сохраниться монотонная версия, получена %s", reimported.Version)
+	if reimported.Version != "4" {
+		t.Fatalf("повторный импорт изменил состояние: версия %s", reimported.Version)
 	}
 	received, err := service.Shipments(string(ShipmentReceived), "")
 	if err != nil {

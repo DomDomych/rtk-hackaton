@@ -66,11 +66,19 @@ func (s *Service) CreateWarehouse(id, name, expectedVersion string) (Warehouse, 
 		if err := tx.checkVersion(expectedVersion); err != nil {
 			return err
 		}
+		if id == "" {
+			id = "WH-" + s.newID()
+		}
 		if err := validateIdentifier("id", id); err != nil {
 			return err
 		}
 		if err := validateName("name", name); err != nil {
 			return err
+		}
+		for _, existing := range tx.state.warehouses {
+			if strings.EqualFold(existing.Name, strings.TrimSpace(name)) {
+				return newError(CodeWarehouseExists, "Склад с таким названием уже существует")
+			}
 		}
 		if _, exists := tx.Warehouse(id); exists {
 			return newError(CodeWarehouseExists, "Склад с таким идентификатором уже существует")
@@ -80,6 +88,9 @@ func (s *Service) CreateWarehouse(id, name, expectedVersion string) (Warehouse, 
 		}
 		tx.BumpVersion()
 		warehouse = Warehouse{ID: id, Name: strings.TrimSpace(name)}
+		if id != DefaultWarehouse {
+			tx.setMode(ModeMulti)
+		}
 		tx.PutWarehouse(warehouse)
 		return nil
 	})
@@ -96,6 +107,14 @@ func (s *Service) Routes() ([]Route, error) {
 }
 
 func (s *Service) PutRoute(route Route, expectedVersion string) (Route, string, error) {
+	return s.saveRoute(route, expectedVersion, nil)
+}
+
+func (s *Service) EditRoute(from, to string, route Route, expectedVersion string) (Route, string, error) {
+	return s.saveRoute(route, expectedVersion, &routeKey{FromWarehouseID: from, ToWarehouseID: to})
+}
+
+func (s *Service) saveRoute(route Route, expectedVersion string, original *routeKey) (Route, string, error) {
 	version, err := s.write(func(tx *Tx) error {
 		if err := tx.checkVersion(expectedVersion); err != nil {
 			return err
@@ -118,6 +137,17 @@ func (s *Service) PutRoute(route Route, expectedVersion string) (Route, string, 
 		if err := validateRouteValues(route.CostPerUnitKopecks, route.DurationMinutes); err != nil {
 			return err
 		}
+		if original != nil {
+			if _, exists := tx.Route(original.FromWarehouseID, original.ToWarehouseID); !exists {
+				return newError(CodeRouteNotFound, "Маршрут не найден")
+			}
+			if *original != (routeKey{FromWarehouseID: route.FromWarehouseID, ToWarehouseID: route.ToWarehouseID}) {
+				if _, exists := tx.Route(route.FromWarehouseID, route.ToWarehouseID); exists {
+					return newError(CodeRouteExists, "Маршрут между этими складами уже существует")
+				}
+				tx.DeleteRoute(original.FromWarehouseID, original.ToWarehouseID)
+			}
+		}
 		tx.BumpVersion()
 		tx.PutRoute(route)
 		return nil
@@ -139,6 +169,9 @@ func (s *Service) ReceiveStock(warehouseID string, items []ItemQuantity, expecte
 		}
 		tx.BumpVersion()
 		for _, item := range items {
+			if err := tx.requireMaterial(item.SKU); err != nil {
+				return err
+			}
 			if err := tx.AddOnHand(warehouseID, item.SKU, item.Quantity); err != nil {
 				return err
 			}
@@ -148,6 +181,19 @@ func (s *Service) ReceiveStock(warehouseID string, items []ItemQuantity, expecte
 		return nil
 	})
 	return view, err
+}
+
+func (s *Service) DeleteRoute(from, to, expectedVersion string) (string, error) {
+	return s.write(func(tx *Tx) error {
+		if err := tx.checkVersion(expectedVersion); err != nil {
+			return err
+		}
+		if !tx.DeleteRoute(from, to) {
+			return newError(CodeRouteNotFound, "Маршрут не найден")
+		}
+		tx.BumpVersion()
+		return nil
+	})
 }
 
 func (s *Service) Shipments(status, warehouseID string) ([]Shipment, error) {

@@ -143,8 +143,20 @@ func TestPostgresDemoScenario(t *testing.T) {
 	}
 	expectCode(t, call(handler, "POST", "/shipments/"+dispatched.Shipments[0].Id+"/receive", nil), 200)
 	final := decode[stateViewDTO](t, call(handler, "GET", "/state", nil))
-	if len(final.Requests) != 1 || final.Requests[0].Status != "reserved" ||
-		final.Stock[0].OnHand != 4 || final.Stock[0].Reserved != 4 || final.Stock[0].Held != 0 {
+	var request requestDTO
+	var cord stockDTO
+	for _, entry := range final.Requests {
+		if entry.ID == "MA101" {
+			request = entry
+		}
+	}
+	for _, entry := range final.Stock {
+		if entry.WarehouseID == "A" && entry.SKU == "CORD" {
+			cord = entry
+		}
+	}
+	if len(final.Requests) != len(state.Requests)+1 || request.Status != "reserved" ||
+		cord.OnHand != 4 || cord.Reserved != 4 || cord.Held != 0 {
 		t.Fatalf("unexpected state after receiving both shipments: %+v", final)
 	}
 	replayed, err := rpc.DispatchPlan(ctx, plan)
