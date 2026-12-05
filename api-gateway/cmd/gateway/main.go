@@ -19,6 +19,7 @@ func main() {
 	mux.Handle("/api/inventory/", upstream("INVENTORY_URL", "http://inventory-api:8080"))
 	mux.Handle("/api/logistics/", upstream("LOGISTICS_URL", "http://logistics-api:8080"))
 	mux.Handle("/api/assistant/", upstream("ASSISTANT_URL", "http://assistant-api:8080"))
+	mux.Handle("/api/forecast/", upstream("FORECAST_URL", "http://forecast-api:8080"))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})

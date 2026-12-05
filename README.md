@@ -25,6 +25,10 @@ docker compose up --build
 
 Импорт дополняет текущий набор. Для репетиции с чистой базой запускайте Compose под новым именем проекта, например `docker compose -p rtk-rehearsal up --build`. Если рабочий стек уже занимает порт 3000, укажите другой `FRONTEND_PORT` в окружении. Для проверки только MVP достаточно `docker compose up --build frontend` с зависимостями Inventory и PostgreSQL.
 
+## Планирование закупок
+
+`docker compose --profile forecast up -d --build` включает страницу «Планирование закупок». Сервис рассчитывает сезонный спрос и рекомендуемое количество по складам, опираясь на отдельную историю и актуальный снимок Inventory. Формат файла и порядок запуска описаны в [docs/FORECAST.md](docs/FORECAST.md).
+
 ## Чат диспетчера
 
 Включите чат командой `docker compose --profile assistant up --build -d` и откройте «Чат диспетчера». При первом запуске контейнер моделей загружает `intfloat/multilingual-e5-small` в том `embeddings-data`. Для уже загруженных образов и модели можно запустить тот же профиль с `--no-build --pull never`.

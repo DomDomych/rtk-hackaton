@@ -18,6 +18,7 @@ services:
       CORS_ALLOWED_ORIGIN: "${CORS_ALLOWED_ORIGIN:-http://localhost:${FRONTEND_PORT:-3000},http://127.0.0.1:${FRONTEND_PORT:-3000}}"
       INVENTORY_URL: http://inventory-api:8080
       LOGISTICS_URL: http://logistics-api:8080
+      FORECAST_URL: http://forecast-api:8080
     depends_on:
       - inventory-api
 
@@ -137,6 +138,20 @@ services:
       rabbitmq:
         condition: service_healthy
 
+  forecast-api:
+    profiles: ["forecast"]
+    build: ./forecast-api
+    environment:
+      INVENTORY_URL: http://inventory-api:8080
+      FORECAST_TIME_ZONE: "${FORECAST_TIME_ZONE:-Europe/Moscow}"
+    volumes:
+      - forecast-history:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/forecast/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
   embeddings:
     profiles: ["assistant"]
     image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.10
@@ -152,3 +167,4 @@ volumes:
   postgres-data:
   rabbitmq-data:
   embeddings-data:
+  forecast-history:

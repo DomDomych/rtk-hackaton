@@ -16,7 +16,7 @@ function stateView(value: unknown): StateDto {
   return { ...raw, materials: raw.materials ?? [], loaded: raw.datasetId !== '', requests: raw.requests.map(request => ({ ...request, items: quantities(request.items), shortages: quantities(request.shortages) })) };
 }
 
-async function call(path: string, init?: RequestInit): Promise<Response> {
+export async function call(path: string, init?: RequestInit): Promise<Response> {
   let response: Response;
   try { response = await fetch(path, init); }
   catch { throw new Error('Нет соединения с сервером. Проверьте запуск сервисов.'); }
@@ -36,7 +36,8 @@ async function call(path: string, init?: RequestInit): Promise<Response> {
     };
     const code = body?.error?.code || 'HTTP_ERROR';
     const importing = path === `${inventory}/import` || path === `${inventory}/multi/import`;
-    const detail = importing && (code === 'VALIDATION_FAILED' || code === 'INVALID_REQUEST') ? body?.error?.message : undefined;
+    const detail = path.startsWith('/api/forecast/') ||
+      (importing && (code === 'VALIDATION_FAILED' || code === 'INVALID_REQUEST')) ? body?.error?.message : undefined;
     const error = new Error(detail || messages[code] || (response.status >= 500 ? 'Ошибка сервера. Повторите позже' : 'Не удалось выполнить действие')) as ApiError;
     error.status = response.status;
     error.code = code;
