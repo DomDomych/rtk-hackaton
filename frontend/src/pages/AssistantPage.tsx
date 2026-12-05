@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Button, Card, Checkbox, Empty, Form, Input, InputNumber, Select, Space, Spin, Table, Tag, Typography, Upload } from 'antd';
+import { Alert, Button, Card, Checkbox, Empty, Form, Input, InputNumber, Popover, Select, Space, Spin, Table, Tag, Typography, Upload } from 'antd';
 import { PaperClipOutlined, SendOutlined } from '@ant-design/icons';
 import type { StateDto } from '../types';
 import { api } from '../api/http';
@@ -52,6 +52,20 @@ function printable(value: unknown): string {
   return statusOptions.find(option => option.value === value)?.label ?? String(value);
 }
 
+function RequestMaterials({ value }: { value: unknown }) {
+  if (!Array.isArray(value) || value.length <= 3) return printable(value);
+  return <div className="assistant-table-materials">
+    <span>{printable(value.slice(0, 3))}</span>
+    <Popover trigger="click" title="Материалы заявки" content={
+      <ul className="assistant-material-list">
+        {value.map((item, index) => <li key={index}>{printable([item])}</li>)}
+      </ul>
+    }>
+      <Button type="link" size="small">Ещё {value.length - 3}</Button>
+    </Popover>
+  </div>;
+}
+
 function DataView({ data }: { data: Record<string, unknown> }) {
   const entry = Object.entries(data).find(([, v]) => Array.isArray(v) && (!v.length || typeof v[0] === 'object'));
   const rows = entry?.[1] as Record<string, unknown>[] | undefined;
@@ -60,9 +74,12 @@ function DataView({ data }: { data: Record<string, unknown> }) {
     <Space wrap>{Object.entries(data).filter(([key]) => key !== entry?.[0] && columns[key]).map(([key, value]) =>
       <Tag key={key}>{columns[key]} {printable(value)}</Tag>)}</Space>
     {rows && (rows.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Записей нет" /> :
-      <Table<Record<string, unknown>> size="small" rowKey={(_, index) => String(index)} dataSource={rows}
-        scroll={{ x: 'max-content' }} pagination={{ pageSize: 8, hideOnSinglePage: true }}
-        columns={keys.map(key => ({ title: columns[key], dataIndex: key, render: printable,
+      <Table<Record<string, unknown>> className="assistant-table" size="small" rowKey={(_, index) => String(index)} dataSource={rows}
+        tableLayout="fixed" scroll={{ x: keys.reduce((width, key) => width + (key === 'items' ? 200 : 108), 0) }}
+        pagination={{ pageSize: 8, hideOnSinglePage: true }}
+        columns={keys.map(key => ({ title: columns[key], dataIndex: key,
+          width: keys.includes('items') && key !== 'items' ? (key === 'id' || key === 'priority' ? 96 : 132) : undefined,
+          render: key === 'items' ? value => <RequestMaterials value={value} /> : printable,
           sorter: (a, b) => printable(a[key]).localeCompare(printable(b[key]), "ru", { numeric: true }) }))} />)}
   </>;
 }
@@ -88,8 +105,9 @@ function Attachment({ name, select }: { name: string; select: (data: unknown, na
   </Space>;
 }
 
-function DraftForm({ action, draft, state, submit }: {
-  action: Action; draft: Draft; state: StateDto | null; submit: (value: InputBody) => Promise<void>;
+function DraftForm({ id, action, draft, state, submit, draftInputs }: {
+  id: string; action: Action; draft: Draft; state: StateDto | null; submit: (value: InputBody) => Promise<void>;
+  draftInputs: Map<string, () => InputBody>;
 }) {
   type FormValues = Record<string, string | number | Item[] | boolean | undefined>;
   const [form] = Form.useForm<FormValues>();
@@ -103,6 +121,19 @@ function DraftForm({ action, draft, state, submit }: {
   const warehouses = state?.warehouses.map(w => ({ value: w.id, label: w.name })) ?? [];
   const requests = state?.requests.map(r => ({ value: r.id, label: r.id })) ?? [];
   const [shipments, setShipments] = useState<{ value: string; label: string }[]>([]);
+
+  useEffect(() => {
+    if (!action.fields?.some(field => field.kind === 'items')) return;
+    draftInputs.set(id, () => {
+      const current = form.getFieldsValue(true);
+      const values = Object.fromEntries((action.fields ?? []).filter(field => field.kind !== 'items' && field.kind !== 'file')
+        .map(field => [field.key, String(current[field.key] ?? '')]));
+      const items = (current.items as Item[] | undefined)?.filter(item => item.sku || item.name?.trim() || item.unresolved)
+        .map(item => ({ ...item, unresolved: item.sku || item.name?.trim() ? undefined : item.unresolved }));
+      return { values, items };
+    });
+    return () => { draftInputs.delete(id); };
+  }, [action, draftInputs, form, id]);
 
   useEffect(() => {
     if (!action.fields?.some(field => field.kind === 'shipment')) return;
@@ -312,6 +343,7 @@ export function AssistantPage({ state, reload }: { state: StateDto | null; reloa
   const [attachment, setAttachment] = useState<unknown>();
   const [filename, setFilename] = useState('');
   const [selectedDraft, setSelectedDraft] = useState<string | null | undefined>();
+  const draftInputs = useRef(new Map<string, () => InputBody>()).current;
   const composer = useRef<React.ComponentRef<typeof Input.TextArea>>(null);
   const closed = new Set(jobs.flatMap(job => job.parent ? [job.parent] : []));
   const openDrafts = jobs.filter(job => job.result?.draft && !closed.has(job.id));
@@ -360,7 +392,8 @@ export function AssistantPage({ state, reload }: { state: StateDto | null; reloa
     setBusy(true);
     setError('');
     try {
-      await enqueue(input, continuation, !!continuation);
+      const snapshot = continuation ? draftInputs.get(continuation)?.() : undefined;
+      await enqueue({ ...snapshot, ...input }, continuation, !!continuation);
       setSelectedDraft(undefined);
       if (input.text || input.attachment) { setText(''); setAttachment(undefined); setFilename(''); }
     } catch (failure) { setError((failure as Error).message); }
@@ -379,7 +412,7 @@ export function AssistantPage({ state, reload }: { state: StateDto | null; reloa
         action={<Button size="small" onClick={() => setSelectedDraft(null)}>Новая команда</Button>} />}
       <Form onFinish={() => void send({ text: text.trim(), attachment }, activeDraft?.id)}>
         <Input.TextArea ref={composer} aria-label="Команда диспетчера"
-          placeholder={activeDraft ? 'Например, материал ONT, количество 2' : 'Например, покажи свободные ONT или создай заявку R105'}
+          placeholder={activeDraft ? 'Например, добавь ещё ONT, 2 и CORD, 5' : 'Например, покажи свободные ONT или создай заявку R105'}
           value={text} onChange={event => setText(event.target.value)} rows={3} maxLength={2000}
           onPressEnter={event => {
             if (event.shiftKey || event.nativeEvent.isComposing || busy || (!text.trim() && !attachment) || !actions.length) return;
@@ -411,7 +444,8 @@ export function AssistantPage({ state, reload }: { state: StateDto | null; reloa
               <Button type="link" onClick={() => { setSelectedDraft(editable.id); composer.current?.focus(); }}>
                 Дополнить сообщением
               </Button>
-              <DraftForm key={editable.id} action={action} draft={draft} state={state} submit={input => enqueue(input, editable.id)} />
+              <DraftForm key={editable.id} id={editable.id} action={action} draft={draft} state={state}
+                draftInputs={draftInputs} submit={input => enqueue(input, editable.id)} />
             </>}
           {result?.choices && <Space wrap>{result.choices.map(id =>
             <Button key={id} onClick={() => void send({ action: id, text: latest.text })}>{actions.find(item => item.id === id)?.label ?? id}</Button>)}</Space>}

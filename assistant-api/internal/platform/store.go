@@ -108,13 +108,13 @@ func (s Store) Enqueue(ctx context.Context, owner, parent string, input assistan
 			if len(input.Attachment) == 0 {
 				input.Attachment = original.Attachment
 			}
+			for key, val := range input.Values {
+				draft.Values[key] = val
+			}
+			if input.Items != nil {
+				draft.Items = input.Items
+			}
 			if !continuation {
-				for key, val := range input.Values {
-					draft.Values[key] = val
-				}
-				if input.Items != nil {
-					draft.Items = input.Items
-				}
 				action, ok := assistant.Find(draft.Action)
 				if !ok {
 					return ErrDraft

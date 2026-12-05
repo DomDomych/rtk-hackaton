@@ -88,12 +88,13 @@ type Option struct {
 }
 
 type Item struct {
-	InitialStock *int64   `json:"initialStock,omitempty"`
-	SKU          string   `json:"sku"`
-	Name         string   `json:"name"`
-	Quantity     int64    `json:"quantity"`
-	Unresolved   string   `json:"unresolved,omitempty"`
-	Suggestions  []string `json:"suggestions,omitempty"`
+	InitialStock      *int64   `json:"initialStock,omitempty"`
+	CreateAtWarehouse bool     `json:"createAtWarehouse,omitempty"`
+	SKU               string   `json:"sku"`
+	Name              string   `json:"name"`
+	Quantity          int64    `json:"quantity"`
+	Unresolved        string   `json:"unresolved,omitempty"`
+	Suggestions       []string `json:"suggestions,omitempty"`
 }
 
 type Draft struct {

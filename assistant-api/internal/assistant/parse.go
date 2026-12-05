@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -130,10 +131,11 @@ const quantityLabel = `(?:количество|кол(?:-?во)?\.?|штуки|�
 var (
 	word            = regexp.MustCompile(`[\p{L}\p{N}_-]+`)
 	identifier      = regexp.MustCompile(`(?i)\b[A-Z][A-Z0-9_-]*[0-9][A-Z0-9_-]*\b`)
-	itemParts       = regexp.MustCompile(`(?i)[,.!;\n]+|[ \t]+и[ \t]+`)
-	amountBefore    = regexp.MustCompile(`(?i)(?:^|\s)([0-9]+)\s+([\p{L}][\p{L}\p{N}_-]*(?:[ \t]+[\p{L}][\p{L}\p{N}_-]*){0,3})$`)
-	amountAfter     = regexp.MustCompile(`(?i)([\p{L}][\p{L}\p{N}_-]*(?:[ \t]+[\p{L}][\p{L}\p{N}_-]*){0,4})\s+([0-9]+)(?:\s+` + itemUnits + `)?$`)
-	materialPrefix  = regexp.MustCompile(`(?i)^.*(?:материал[аы]?|матреиал|мтыериал|позиция|замени[ть]? на|нужно)\s+`)
+	itemParts       = regexp.MustCompile(`(?i)[,.!?;\n]+|[ \t]+(?:и|а также)[ \t]+`)
+	itemAddPrefix   = regexp.MustCompile(`(?i)^\s*(?:(?:пожалуйста\s+)?(?:добавь(?:те)?|добавить|плюс|ещ[её])(?:\s+|:\s*|$))+`)
+	amountBefore    = regexp.MustCompile(`(?i)(?:^|\s)([0-9]+)\s+(?:` + itemUnits + `\s+)?([\p{L}][\p{L}\p{N}_-]*(?:[ \t]+[\p{L}][\p{L}\p{N}_-]*){0,3})$`)
+	amountAfter     = regexp.MustCompile(`(?i)([\p{L}][\p{L}\p{N}_-]*(?:[ \t]+[\p{L}][\p{L}\p{N}_-]*){0,4}?)\s+(?:` + quantityLabel + `[ :№=-]+)?([0-9]+)(?:\s+` + itemUnits + `)?$`)
+	materialPrefix  = regexp.MustCompile(`(?i)^(?:.*\s)?(?:материал(?:ы|а|ов)?|матреиал|мтыериал|товар(?:ы|а|ов)?|позици[яию]|замени[ть]? на|нужно)[ :]+(?:ещ[её]\s+)?`)
 	priorityPattern = regexp.MustCompile(`(?i)приоритет[ :№-]+([123]|высок[\p{L}]*|средн[\p{L}]*|низк[\p{L}]*)(?:[\s,.!?:;]|$)`)
 	quantityPattern = regexp.MustCompile(`(?i)(?:^|[\s,])(?:остаток|до|` + quantityLabel + `)[ :№=-]*([0-9]+)(?:\D|$)|=([0-9]+)(?:\D|$)`)
 	onlyQuantity    = regexp.MustCompile(`(?i)^(?:` + quantityLabel + `[ :№=-]*)?([0-9]+)\s*` + itemUnits + `?\.?$`)
@@ -320,13 +322,15 @@ func extractItems(text string, materials []Entry) []Item {
 			pending = -1
 			continue
 		}
-		clean := materialPrefix.ReplaceAllString(part, "")
+		addition := itemAddPrefix.ReplaceAllString(part, "")
+		clean := materialPrefix.ReplaceAllString(addition, "")
+		hasLabel := clean != addition
 		var name, quantity string
 		if match := amountAfter.FindStringSubmatch(clean); len(match) > 0 {
 			name, quantity = match[1], match[2]
 		} else if match := amountBefore.FindStringSubmatch(clean); len(match) > 0 {
 			name, quantity = match[2], match[1]
-		} else if clean != part || (index+1 < len(parts) && fragmentQuantity(strings.TrimSpace(parts[index+1])) > 0 && isSKU(clean)) {
+		} else if hasLabel || (index+1 < len(parts) && fragmentQuantity(parts[index+1]) > 0 && (isSKU(clean) || len(mentioned(clean, materials, aliases)) == 1)) {
 			name = clean
 		} else {
 			continue
@@ -347,7 +351,7 @@ func extractItems(text string, materials []Entry) []Item {
 		item := Item{Quantity: count}
 		if len(ids) == 1 {
 			item.SKU = ids[0]
-		} else if clean != part || isSKU(name) {
+		} else if hasLabel || isSKU(name) {
 			item.Unresolved = name
 			item.Suggestions = similarSKUs(name, materials)
 		} else {
@@ -425,10 +429,11 @@ func ContinueDraft(base Draft, change Draft, text string) Draft {
 			updates = []Item{{SKU: change.Values["material"]}}
 		}
 		count, _ := strconv.ParseInt(change.Values["quantity"], 10, 64)
-		if direct := fragmentQuantity(text); direct > 0 {
+		withoutAdd := itemAddPrefix.ReplaceAllString(text, "")
+		explicitAdd := withoutAdd != text
+		if direct := fragmentQuantity(withoutAdd); direct > 0 {
 			count = direct
 		}
-		explicitAdd := strings.HasPrefix(normalize(text), "добавь ") || strings.HasPrefix(normalize(text), "добавить ")
 		if len(updates) == 0 && len(items) == 1 && items[0].Unresolved != "" {
 			candidate := strings.TrimSpace(text)
 			if isSKU(candidate) && count == 0 {
@@ -436,12 +441,18 @@ func ContinueDraft(base Draft, change Draft, text string) Draft {
 			}
 		}
 		if len(updates) == 0 && len(items) == 1 && count > 0 {
-			items[0].Quantity = count
+			updated := items[0]
+			updated.Quantity = count
+			updates = []Item{updated}
 		}
 		for _, updated := range updates {
 			position := slices.IndexFunc(items, func(item Item) bool {
+				if updated.SKU != "" && item.SKU == "" {
+					return strings.EqualFold(item.Unresolved, updated.SKU)
+				}
 				return (updated.SKU != "" && item.SKU == updated.SKU) ||
-					(updated.Unresolved != "" && strings.EqualFold(item.Unresolved, updated.Unresolved))
+					(updated.Unresolved != "" && strings.EqualFold(item.Unresolved, updated.Unresolved)) ||
+					(updated.Name != "" && strings.EqualFold(item.Name, updated.Name))
 			})
 			if position < 0 && len(updates) == 1 && !explicitAdd {
 				unknown := -1
@@ -464,11 +475,18 @@ func ContinueDraft(base Draft, change Draft, text string) Draft {
 				updated.Quantity = count
 			}
 			if position >= 0 {
+				current := items[position]
 				if updated.Quantity <= 0 {
-					updated.Quantity = items[position].Quantity
+					updated.Quantity = current.Quantity
+				} else if explicitAdd && current.Quantity > 0 {
+					if current.Quantity > math.MaxInt64-updated.Quantity {
+						updated.Quantity = 0
+					} else {
+						updated.Quantity += current.Quantity
+					}
 				}
-				if updated.Unresolved == items[position].Unresolved && len(updated.Suggestions) == 0 {
-					updated.Suggestions = items[position].Suggestions
+				if updated.Unresolved == current.Unresolved && len(updated.Suggestions) == 0 {
+					updated.Suggestions = current.Suggestions
 				}
 				items[position] = updated
 			} else {

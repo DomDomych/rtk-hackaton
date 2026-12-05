@@ -58,7 +58,7 @@ func (a App) process(ctx context.Context, t Task) (assistant.Result, error) {
 		if err != nil {
 			return assistant.Result{}, err
 		}
-		update := assistant.Prefill(action, t.Input, current, time.Now().In(a.Backend.Location))
+		update := assistant.Prefill(action, assistant.Input{Text: t.Input.Text}, current, time.Now().In(a.Backend.Location))
 		draft := assistant.ContinueDraft(*t.Source, update, t.Input.Text)
 		return assistant.Result{Draft: &draft, Message: "Черновик дополнен"}, nil
 	}

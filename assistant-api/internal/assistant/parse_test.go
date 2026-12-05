@@ -100,6 +100,11 @@ func TestMaterialFollowUpsWithCommaAndUnitAbbreviations(t *testing.T) {
 		{"Добавь материал ONT, кол 2", []Item{{Unresolved: "OJAF", Quantity: 1}}, []Item{{Unresolved: "OJAF", Quantity: 1}, {SKU: "ONT", Quantity: 2}}},
 		{"Добавь материал ONT, кол. 2", []Item{{SKU: "CORD", Quantity: 3}}, []Item{{SKU: "CORD", Quantity: 3}, {SKU: "ONT", Quantity: 2}}},
 		{"ONT, 2, CORD, 5", nil, []Item{{SKU: "ONT", Quantity: 2}, {SKU: "CORD", Quantity: 5}}},
+		{"Добавь ещё ONT, 2 и CORD, 5", []Item{{Unresolved: "OJAF", Quantity: 1}, {SKU: "ONT", Quantity: 3}}, []Item{{Unresolved: "OJAF", Quantity: 1}, {SKU: "ONT", Quantity: 5}, {SKU: "CORD", Quantity: 5}}},
+		{"добавь ещё 2 штуки ONT и 5 патч-кордов", []Item{{SKU: "ONT", Quantity: 3}}, []Item{{SKU: "ONT", Quantity: 5}, {SKU: "CORD", Quantity: 5}}},
+		{"ещё CORD, 5", []Item{{Unresolved: "OJAF", Quantity: 1}}, []Item{{Unresolved: "OJAF", Quantity: 1}, {SKU: "CORD", Quantity: 5}}},
+		{"плюс 2 штуки", []Item{{SKU: "ONT", Quantity: 3}}, []Item{{SKU: "ONT", Quantity: 5}}},
+		{"Добавь товары: терминал, 2, патч-корд, 5", nil, []Item{{SKU: "ONT", Quantity: 2}, {SKU: "CORD", Quantity: 5}}},
 		{"2 штуа", []Item{{SKU: "ONT", Quantity: 5}}, []Item{{SKU: "ONT", Quantity: 2}}},
 	} {
 		t.Run(tc.text, func(t *testing.T) {
