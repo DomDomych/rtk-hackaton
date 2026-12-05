@@ -49,28 +49,41 @@ func (a App) Process(ctx context.Context, id string) error {
 }
 
 func (a App) process(ctx context.Context, t Task) (assistant.Result, error) {
-	if t.Confirm != nil {
-		action, ok := assistant.Find(t.Confirm.Action)
+	if t.Kind == "interpret" && t.Source != nil {
+		action, ok := assistant.Find(t.Source.Action)
 		if !ok {
 			return assistant.Result{}, Problem{"Действие недоступно"}
 		}
-		if action.Write && t.Confirm.Action != "import_json" && t.Confirm.Action != "dispatch_plan" && t.Confirm.Action != "receive_shipment" {
+		current, err := a.Backend.State(ctx)
+		if err != nil {
+			return assistant.Result{}, err
+		}
+		update := assistant.Prefill(action, t.Input, current, time.Now().In(a.Backend.Location))
+		draft := assistant.ContinueDraft(*t.Source, update, t.Input.Text)
+		return assistant.Result{Draft: &draft, Message: "Черновик дополнен"}, nil
+	}
+	if t.Source != nil {
+		action, ok := assistant.Find(t.Source.Action)
+		if !ok {
+			return assistant.Result{}, Problem{"Действие недоступно"}
+		}
+		if action.Write && t.Source.Action != "import_json" && t.Source.Action != "dispatch_plan" && t.Source.Action != "receive_shipment" {
 			snapshot, err := a.Backend.State(ctx)
 			if err != nil {
 				return assistant.Result{}, err
 			}
-			if (snapshot.Version != t.Confirm.Version || snapshot.DatasetID != t.Confirm.DatasetID) && t.Attempt == 1 {
+			if (snapshot.Version != t.Source.Version || snapshot.DatasetID != t.Source.DatasetID) && t.Attempt == 1 {
 				return assistant.Result{}, Problem{"Данные изменились. Подготовьте новый черновик"}
 			}
 		}
 		if action.Write || action.ID == "plan_delivery" {
-			return a.Backend.Execute(ctx, action, *t.Confirm, t.Input.Attachment, t.ID)
+			return a.Backend.Execute(ctx, action, *t.Source, t.Input.Attachment, t.ID)
 		}
 		state, err := a.Backend.State(ctx)
 		if err != nil {
 			return assistant.Result{}, err
 		}
-		return a.Backend.Read(ctx, action, *t.Confirm, state)
+		return a.Backend.Read(ctx, action, *t.Source, state)
 	}
 	actionID := t.Input.Action
 	if actionID == "" && t.Input.Text == "" && len(t.Input.Attachment) > 0 {
@@ -140,6 +153,7 @@ func (a App) Handler() http.Handler {
 	})
 	mux.HandleFunc("POST /api/assistant/messages", a.enqueue)
 	mux.HandleFunc("POST /api/assistant/jobs/{id}/confirm", a.enqueue)
+	mux.HandleFunc("POST /api/assistant/jobs/{id}/continue", a.enqueue)
 	return mux
 }
 
@@ -164,8 +178,9 @@ func (a App) enqueue(w http.ResponseWriter, r *http.Request) {
 		input.Attachment = json.RawMessage(file)
 	}
 	parent := r.PathValue("id")
+	continuation := strings.HasSuffix(r.URL.Path, "/continue")
 	input.Text = strings.TrimSpace(input.Text)
-	if len(input.Text) > 4000 || len(input.Attachment) > 8<<20 || len(input.Values) > 24 || len(input.Items) > 500 ||
+	if (continuation && input.Text == "" && len(input.Attachment) == 0) || len(input.Text) > 4000 || len(input.Attachment) > 8<<20 || len(input.Values) > 24 || len(input.Items) > 500 ||
 		(parent == "" && input.Text == "" && input.Action == "" && len(input.Attachment) == 0) {
 		respond(w, 422, map[string]string{"error": "Укажите команду или приложите файл допустимого размера"})
 		return
@@ -176,14 +191,14 @@ func (a App) enqueue(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	job, err := a.Store.Enqueue(r.Context(), owner(w, r), parent, input)
+	job, err := a.Store.Enqueue(r.Context(), owner(w, r), parent, input, continuation)
 	if err != nil {
 		var problem Problem
 		switch {
 		case errors.Is(err, ErrLimit):
 			respond(w, 429, map[string]string{"error": "Очередь заполнена. Повторите позже"})
 		case errors.Is(err, ErrDraft):
-			respond(w, 409, map[string]string{"error": "Черновик истёк или недоступен"})
+			respond(w, 409, map[string]string{"error": "Черновик истёк или заменён более новым"})
 		case errors.As(err, &problem):
 			respond(w, 422, map[string]string{"error": problem.Message})
 		default:

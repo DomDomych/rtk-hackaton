@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Alert, Button, Card, Checkbox, Empty, Form, Input, InputNumber, Select, Space, Spin, Table, Tag, Typography, Upload } from 'antd';
 import { PaperClipOutlined, SendOutlined } from '@ant-design/icons';
 import type { StateDto } from '../types';
@@ -6,12 +6,12 @@ import { api } from '../api/http';
 
 type Field = { key: string; label: string; kind: string; required: boolean };
 type Action = { id: string; label: string; fields: Field[] | null; write: boolean };
-type Item = { sku?: string; name?: string; quantity: number };
+type Item = { sku?: string; name?: string; quantity: number; unresolved?: string; suggestions?: string[] };
 type Values = Record<string, string>;
 type InputBody = { text?: string; action?: string; values?: Values; items?: Item[]; attachment?: unknown };
 type Draft = { action: string; values: Values; items?: Item[] };
 type Result = { draft?: Draft; choices?: string[]; data?: Record<string, unknown>; download?: string; logisticsJobId?: string; message?: string };
-type Job = { id: string; kind: string; status: 'queued' | 'running' | 'done' | 'failed'; error?: string; result?: Result; text?: string };
+type Job = { id: string; kind: string; status: 'queued' | 'running' | 'done' | 'failed'; error?: string; result?: Result; text?: string; parent?: string };
 
 const states: Record<string, string> = { queued: 'В очереди', running: 'В работе', done: 'Готово', failed: 'Ошибка' };
 const statusOptions = [
@@ -92,6 +92,8 @@ function DraftForm({ action, draft, state, submit }: {
   action: Action; draft: Draft; state: StateDto | null; submit: (value: InputBody) => Promise<void>;
 }) {
   type FormValues = Record<string, string | number | Item[] | boolean | undefined>;
+  const [form] = Form.useForm<FormValues>();
+  const currentItems = Form.useWatch('items', form) as Item[] | undefined;
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState('');
@@ -117,7 +119,13 @@ function DraftForm({ action, draft, state, submit }: {
     try {
       const values = Object.fromEntries((action.fields ?? []).filter(f => f.kind !== 'items' && f.kind !== 'file')
         .map(f => [f.key, String(form[f.key] ?? '')]));
-      await submit({ values, items: form.items as Item[] | undefined, attachment });
+      const items = (form.items as Item[] | undefined)?.map(item => {
+        if (item.unresolved && !item.sku?.trim() && !item.name?.trim()) {
+          throw new Error(`Уточните материал «${item.unresolved}»`);
+        }
+        return { sku: item.sku, name: item.name, quantity: item.quantity };
+      });
+      await submit({ values, items, attachment });
       setSent(true);
     } catch (failure) {
       setError((failure as Error).message);
@@ -126,9 +134,9 @@ function DraftForm({ action, draft, state, submit }: {
     }
   }
 
-  return <Form layout="vertical" disabled={sent} initialValues={{
+  return <Form form={form} layout="vertical" disabled={sent} initialValues={{
     ...draft.values,
-    items: draft.items?.length ? draft.items : [{ quantity: 1 }],
+    items: draft.items?.length ? draft.items.map(item => ({ ...item, quantity: item.quantity || undefined })) : [{ quantity: 1 }],
   }} onFinish={values => void save(values)}>
     {error && <Alert type="error" showIcon message={error} />}
     {(action.fields ?? []).map(field => {
@@ -136,8 +144,14 @@ function DraftForm({ action, draft, state, submit }: {
         <Attachment name={filename} select={(data, name) => { setAttachment(data); setFilename(name); }} />
       </Form.Item>;
       if (field.kind === 'items') return <Form.List key={field.key} name={field.key}>{(rows, { add, remove }) => <>
-        {rows.map(row => <Space key={row.key} className="assistant-item" wrap>
-          <Form.Item name={[row.name, 'sku']} label="Материал из реестра">
+        {rows.map(row => {
+          const item = currentItems?.[row.name] ?? draft.items?.[row.name];
+          const unresolved = item?.unresolved && !item.sku && !item.name ? item.unresolved : undefined;
+          const suggestions = draft.items?.find(position => position.unresolved === unresolved)?.suggestions ?? [];
+          return <Space key={row.key} className="assistant-item" wrap>
+          <Form.Item name={[row.name, 'unresolved']} hidden><Input /></Form.Item>
+          <Form.Item name={[row.name, 'sku']} label="Материал из реестра"
+            extra={unresolved && <span>Уточните «{unresolved}»{suggestions.length ? `. Возможный код: ${suggestions.join(', ')}` : ''}</span>}>
             <Select showSearch allowClear optionFilterProp="label" options={materialOptions} style={{ width: 185 }} />
           </Form.Item>
           {action.id === 'create_request' && <Form.Item name={[row.name, 'name']} label="Или новый материал"><Input maxLength={128} /></Form.Item>}
@@ -145,7 +159,7 @@ function DraftForm({ action, draft, state, submit }: {
             <InputNumber min={1} max={1_000_000} precision={0} />
           </Form.Item>
           <Button size="small" onClick={() => remove(row.name)} disabled={rows.length === 1}>Убрать</Button>
-        </Space>)}
+        </Space>})}
         <Button onClick={() => add({ quantity: 1 })}>Добавить позицию</Button>
       </>}</Form.List>;
       const options = field.kind === 'material' ? materialOptions : field.kind === 'warehouse' ? warehouses :
@@ -206,6 +220,14 @@ export function AssistantPage({ state, reload }: { state: StateDto | null; reloa
   const [busy, setBusy] = useState(false);
   const [attachment, setAttachment] = useState<unknown>();
   const [filename, setFilename] = useState('');
+  const [selectedDraft, setSelectedDraft] = useState<string | null | undefined>();
+  const composer = useRef<React.ComponentRef<typeof Input.TextArea>>(null);
+  const closed = new Set(jobs.flatMap(job => job.parent ? [job.parent] : []));
+  const openDrafts = jobs.filter(job => job.result?.draft && !closed.has(job.id));
+  const activeDraft = selectedDraft === undefined
+    ? openDrafts[0]
+    : openDrafts.find(job => job.id === selectedDraft);
+  const activeAction = actions.find(action => action.id === activeDraft?.result?.draft?.action);
   const pending = jobs.some(job => job.status === 'queued' || job.status === 'running');
 
   useEffect(() => {
@@ -237,16 +259,18 @@ export function AssistantPage({ state, reload }: { state: StateDto | null; reloa
     return () => { active = false; clearTimeout(timer); };
   }, [jobs, pending, reload]);
 
-  async function enqueue(input: InputBody, parent?: string) {
-    const job = await request<Job>(parent ? 'jobs/' + parent + '/confirm' : 'messages', input);
+  async function enqueue(input: InputBody, parent?: string, continuation = false) {
+    const path = parent ? `jobs/${parent}/${continuation ? 'continue' : 'confirm'}` : 'messages';
+    const job = await request<Job>(path, input);
     setJobs(current => [{ ...job, text: input.text }, ...current.filter(item => item.id !== job.id)].slice(0, 20));
   }
 
-  async function send(input: InputBody) {
+  async function send(input: InputBody, continuation?: string) {
     setBusy(true);
     setError('');
     try {
-      await enqueue(input);
+      await enqueue(input, continuation, !!continuation);
+      setSelectedDraft(undefined);
       if (input.text || input.attachment) { setText(''); setAttachment(undefined); setFilename(''); }
     } catch (failure) { setError((failure as Error).message); }
     finally { setBusy(false); }
@@ -259,13 +283,17 @@ export function AssistantPage({ state, reload }: { state: StateDto | null; reloa
     </div></div>
     {error && <Alert className="notice" type="error" showIcon message={error} />}
     <Card size="small" className="assistant-compose">
-      <Form onFinish={() => void send({ text: text.trim(), attachment })}>
-        <Input.TextArea aria-label="Команда диспетчера" placeholder="Например, покажи свободные ONT или создай заявку R105"
+      {activeDraft && <Alert className="notice" type="info" showIcon
+        message={`Дополняете черновик «${activeAction?.label ?? 'Действие'}»`}
+        action={<Button size="small" onClick={() => setSelectedDraft(null)}>Новая команда</Button>} />}
+      <Form onFinish={() => void send({ text: text.trim(), attachment }, activeDraft?.id)}>
+        <Input.TextArea ref={composer} aria-label="Команда диспетчера"
+          placeholder={activeDraft ? 'Например, материал ONT, количество 2' : 'Например, покажи свободные ONT или создай заявку R105'}
           value={text} onChange={event => setText(event.target.value)} rows={3} maxLength={2000}
           onPressEnter={event => {
             if (event.shiftKey || event.nativeEvent.isComposing || busy || (!text.trim() && !attachment) || !actions.length) return;
             event.preventDefault();
-            void send({ text: text.trim(), attachment });
+            void send({ text: text.trim(), attachment }, activeDraft?.id);
           }} />
         <Space wrap className="section-row">
           <Button type="primary" icon={<SendOutlined />} htmlType="submit" loading={busy} disabled={(!text.trim() && !attachment) || !actions.length}>Отправить</Button>
@@ -277,14 +305,21 @@ export function AssistantPage({ state, reload }: { state: StateDto | null; reloa
       </Form>
     </Card>
     <div className="assistant-results">
-      {[...jobs].reverse().map(job => {
+      {jobs.map(job => {
         const result = job.result;
         const draft = result?.draft;
         const action = actions.find(item => item.id === draft?.action);
         return <Card key={job.id} size="small" title={job.text || result?.message || (job.kind === 'execute' ? 'Выполнение' : 'Обработка команды')}
           extra={<Tag color={job.status === 'failed' ? 'error' : 'processing'}>{states[job.status]}</Tag>}>
           {job.error && <Alert type="error" showIcon message={job.error} />}
-          {draft && action && <DraftForm action={action} draft={draft} state={state} submit={input => enqueue(input, job.id)} />}
+          {draft && action && (closed.has(job.id)
+            ? <Typography.Text type="secondary">Черновик закрыт. Следующее действие отображается выше.</Typography.Text>
+            : <>
+              <Button type="link" onClick={() => { setSelectedDraft(job.id); composer.current?.focus(); }}>
+                Дополнить сообщением
+              </Button>
+              <DraftForm action={action} draft={draft} state={state} submit={input => enqueue(input, job.id)} />
+            </>)}
           {result?.choices && <Space wrap>{result.choices.map(id =>
             <Button key={id} onClick={() => void send({ action: id, text: job.text })}>{actions.find(item => item.id === id)?.label ?? id}</Button>)}</Space>}
           {result?.data && <DataView data={result.data} />}

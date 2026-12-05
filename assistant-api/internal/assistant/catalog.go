@@ -45,7 +45,7 @@ var Catalog = []Action{
 	{"list_requests", "Показать заявки", []Field{{"warehouse", "Склад", "warehouse", false}, {"status", "Статус", "status", false}, {"material", "Материал", "material", false}, {"priority", "Приоритет", "priority", false}, {"start", "Создана с", "date", false}, {"end", "Создана по", "date", false}}, false, []string{"покажи список заявок", "найди ожидающие заявки", "какие заявки созданы за неделю"}},
 	{"get_request", "Открыть заявку", []Field{request}, false, []string{"покажи карточку заявки", "какой статус заявки"}},
 	{"shortages", "Показать дефициты", []Field{{"request", "Заявка", "request", false}}, false, []string{"покажи дефицит", "чего не хватает", "какие заявки не обеспечены"}},
-	{"create_request", "Создать заявку", []Field{requestNumber, warehouse, priority, items}, true, []string{"создай заявку", "оформи заявку", "заведи заявку"}},
+	{"create_request", "Создать заявку", []Field{requestNumber, warehouse, priority, items}, true, []string{"создай заявку", "создать заявку", "оформи заявку", "оформить заявку", "заведи заявку"}},
 	{"cancel_reservation", "Отменить резерв", []Field{request}, true, []string{"отмени резерв", "сними резерв", "освободи зарезервированные материалы"}},
 	{"cancel_request", "Отменить заявку", []Field{request}, true, []string{"отмени заявку", "отмени выезд"}},
 	{"complete_request", "Выполнить заявку", []Field{request}, true, []string{"заверши заявку", "отметь заявку выполненной"}},
@@ -88,9 +88,11 @@ type Option struct {
 }
 
 type Item struct {
-	SKU      string `json:"sku"`
-	Name     string `json:"name"`
-	Quantity int64  `json:"quantity"`
+	SKU         string   `json:"sku"`
+	Name        string   `json:"name"`
+	Quantity    int64    `json:"quantity"`
+	Unresolved  string   `json:"unresolved,omitempty"`
+	Suggestions []string `json:"suggestions,omitempty"`
 }
 
 type Draft struct {
@@ -134,6 +136,9 @@ func Validate(a Action, d Draft, file json.RawMessage) error {
 				return errors.New("Укажите хотя бы один материал")
 			}
 			for _, i := range d.Items {
+				if i.Unresolved != "" && i.SKU == "" && i.Name == "" {
+					return errors.New("Уточните материал «" + i.Unresolved + "»")
+				}
 				if (i.Name == "" && i.SKU == "") || i.Quantity <= 0 {
 					return errors.New("Укажите материал и положительное количество в каждой строке")
 				}

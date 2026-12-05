@@ -4,13 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 )
 
 type Encoder interface {
@@ -65,7 +65,7 @@ func (r *Router) Match(ctx context.Context, text string) (string, []string, erro
 			scores[id] = score
 		}
 	}
-	normalized := normalize(text)
+	normalized := normalize(html.UnescapeString(text))
 	ranked := make([]string, 0, len(Catalog))
 	for _, a := range Catalog {
 		ranked = append(ranked, a.ID)
@@ -127,9 +127,14 @@ type Snapshot struct {
 var (
 	word            = regexp.MustCompile(`[\p{L}\p{N}_-]+`)
 	identifier      = regexp.MustCompile(`(?i)\b[A-Z][A-Z0-9_-]*[0-9][A-Z0-9_-]*\b`)
-	amountItem      = regexp.MustCompile(`(?i)(?:^|[\s,])([0-9]+)\s+([\p{L}][\p{L}\p{N}_-]*(?:[ \t]+[\p{L}][\p{L}\p{N}_-]*){0,3})`)
-	priorityPattern = regexp.MustCompile(`(?i)приоритет[ :№-]*([123])(?:\D|$)`)
+	itemParts       = regexp.MustCompile(`(?i)[,.!;\n]+|[ \t]+и[ \t]+`)
+	amountBefore    = regexp.MustCompile(`(?i)(?:^|\s)([0-9]+)\s+([\p{L}][\p{L}\p{N}_-]*(?:[ \t]+[\p{L}][\p{L}\p{N}_-]*){0,3})$`)
+	amountAfter     = regexp.MustCompile(`(?i)([\p{L}][\p{L}\p{N}_-]*(?:[ \t]+[\p{L}][\p{L}\p{N}_-]*){0,4})\s+([0-9]+)(?:\s+(?:шт(?:ук[аи]?)?|единиц[аы]?))?$`)
+	materialPrefix  = regexp.MustCompile(`(?i)^.*(?:материал[аы]?|матреиал|позиция|замени[ть]? на|нужно)\s+`)
+	priorityPattern = regexp.MustCompile(`(?i)приоритет[ :№-]+([123]|высок[\p{L}]*|средн[\p{L}]*|низк[\p{L}]*)(?:[\s,.!?:;]|$)`)
 	quantityPattern = regexp.MustCompile(`(?i)(?:остаток|количество|до|=)[ :№-]*([0-9]+)(?:\D|$)`)
+	onlyQuantity    = regexp.MustCompile(`(?i)^\s*([0-9]+)\s*(?:шт(?:ук[аи]?)?|единиц[аы]?)?\s*[.!]?\s*$`)
+	explicitNumber  = regexp.MustCompile(`(?i)номер(?:ом)?[ :№-]*([A-Z][A-Z0-9_-]*[0-9][A-Z0-9_-]*)`)
 	routeCost       = regexp.MustCompile(`(?i)([0-9]+)\s*коп`)
 	routeDuration   = regexp.MustCompile(`(?i)([0-9]+)\s*мин`)
 	datePattern     = regexp.MustCompile(`(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{4})`)
@@ -196,8 +201,8 @@ func setCapture(values map[string]string, key string, pattern *regexp.Regexp, te
 
 func Prefill(a Action, input Input, state Snapshot, now time.Time) Draft {
 	values := map[string]string{}
-	text := input.Text
-	stock := mentioned(text, state.Warehouses, nil)
+	text := strings.TrimSpace(strings.NewReplacer("**", "", "`", "").Replace(html.UnescapeString(input.Text)))
+	stock := mentionedWarehouses(text, state.Warehouses)
 	parts := mentioned(text, state.Materials, aliases)
 	requests := make([]Entry, 0, len(state.Requests))
 	for _, r := range state.Requests {
@@ -214,8 +219,11 @@ func Prefill(a Action, input Input, state Snapshot, now time.Time) Draft {
 		}
 	}
 	if a.ID == "create_request" {
-		if ids := identifier.FindAllString(text, -1); len(ids) == 1 {
-			values["id"] = ids[0]
+		setCapture(values, "id", explicitNumber, text)
+		if values["id"] == "" {
+			if ids := identifier.FindAllString(text, -1); len(ids) == 1 {
+				values["id"] = ids[0]
+			}
 		}
 	}
 	if len(stock) == 2 && strings.Contains(text, " из ") && strings.Contains(text, " в ") {
@@ -228,6 +236,17 @@ func Prefill(a Action, input Input, state Snapshot, now time.Time) Draft {
 		}
 	}
 	setCapture(values, "priority", priorityPattern, text)
+	if values["priority"] == "" && len(strings.Fields(normalize(text))) == 1 {
+		values["priority"] = normalize(text)
+	}
+	switch value := strings.ToLower(values["priority"]); {
+	case strings.HasPrefix(value, "высок"):
+		values["priority"] = "1"
+	case strings.HasPrefix(value, "средн"):
+		values["priority"] = "2"
+	case strings.HasPrefix(value, "низк"):
+		values["priority"] = "3"
+	}
 	setCapture(values, "quantity", quantityPattern, text)
 	setCapture(values, "cost", routeCost, text)
 	setCapture(values, "duration", routeDuration, text)
@@ -254,23 +273,156 @@ func Prefill(a Action, input Input, state Snapshot, now time.Time) Draft {
 	return draft
 }
 
+func mentionedWarehouses(text string, options []Entry) []string {
+	names := append([]Entry(nil), options...)
+	for _, warehouse := range options {
+		name := normalize(warehouse.Name)
+		if prefix, ok := strings.CutSuffix(name, " склад"); ok {
+			warehouse.Name = "склад " + prefix
+			names = append(names, warehouse)
+		} else if suffix, ok := strings.CutPrefix(name, "склад "); ok {
+			warehouse.Name = suffix + " склад"
+			names = append(names, warehouse)
+		}
+	}
+	found := mentioned(text, names, nil)
+	seen := make(map[string]bool)
+	return slices.DeleteFunc(found, func(id string) bool {
+		exists := seen[id]
+		seen[id] = true
+		return exists
+	})
+}
+
 func extractItems(text string, materials []Entry) []Item {
-	items := []Item{}
-	for _, match := range amountItem.FindAllStringSubmatch(text, -1) {
-		number, err := strconv.ParseInt(match[1], 10, 64)
-		if err != nil || number <= 0 {
+	var items []Item
+	for _, part := range itemParts.Split(text, -1) {
+		part = strings.TrimSpace(part)
+		if strings.Contains(normalize(part), "приоритет") {
 			continue
 		}
-		name := strings.TrimSpace(strings.TrimFunc(match[2], unicode.IsPunct))
-		if _, _, ok := strings.Cut(strings.ToLower(name), "приоритет"); ok {
+		clean := materialPrefix.ReplaceAllString(part, "")
+		var name, quantity string
+		if match := amountAfter.FindStringSubmatch(clean); len(match) > 0 {
+			name, quantity = match[1], match[2]
+		} else if match := amountBefore.FindStringSubmatch(clean); len(match) > 0 {
+			name, quantity = match[2], match[1]
+		} else {
 			continue
 		}
-		matchIDs := mentioned(name, materials, aliases)
-		if len(matchIDs) == 1 {
-			items = append(items, Item{SKU: matchIDs[0], Quantity: number})
+		count, err := strconv.ParseInt(quantity, 10, 64)
+		if err != nil || count <= 0 {
+			continue
+		}
+		ids := mentioned(name, materials, aliases)
+		if len(ids) == 1 {
+			items = append(items, Item{SKU: ids[0], Quantity: count})
+		} else if clean != part || isSKU(name) {
+			items = append(items, Item{Quantity: count, Unresolved: name, Suggestions: similarSKUs(name, materials)})
 		}
 	}
 	return items
+}
+
+func isSKU(text string) bool {
+	if len(text) < 2 || len(text) > 48 {
+		return false
+	}
+	for _, char := range text {
+		if !(char >= 'A' && char <= 'Z' || char >= 'a' && char <= 'z' || char >= '0' && char <= '9' || char == '-' || char == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+func similarSKUs(text string, options []Entry) []string {
+	target := strings.ToUpper(strings.TrimSpace(text))
+	if !isSKU(target) {
+		return nil
+	}
+	var result []string
+	for _, option := range options {
+		code := strings.ToUpper(option.SKU)
+		if len(target) != len(code) {
+			continue
+		}
+		differences := 0
+		for i := range code {
+			if code[i] != target[i] {
+				differences++
+			}
+		}
+		if differences == 1 {
+			result = append(result, option.SKU)
+		}
+	}
+	slices.Sort(result)
+	return result[:min(3, len(result))]
+}
+
+func ContinueDraft(base Draft, change Draft, text string) Draft {
+	values := make(map[string]string, len(base.Values)+len(change.Values))
+	for key, value := range base.Values {
+		values[key] = value
+	}
+	for key, value := range change.Values {
+		if value != "" && (key != "id" || explicitNumber.MatchString(text)) {
+			values[key] = value
+		}
+	}
+	items := slices.Clone(base.Items)
+	if base.Action == "create_request" || base.Action == "receive_stock" {
+		updates := change.Items
+		if len(updates) == 0 && change.Values["material"] != "" {
+			updates = []Item{{SKU: change.Values["material"]}}
+		}
+		count, _ := strconv.ParseInt(change.Values["quantity"], 10, 64)
+		if match := onlyQuantity.FindStringSubmatch(text); len(match) > 0 {
+			count, _ = strconv.ParseInt(match[1], 10, 64)
+		}
+		if len(updates) == 0 && len(items) == 1 && count > 0 {
+			items[0].Quantity = count
+		}
+		for _, updated := range updates {
+			position := slices.IndexFunc(items, func(item Item) bool {
+				return updated.SKU != "" && item.SKU == updated.SKU
+			})
+			if position < 0 && len(updates) == 1 && updated.Unresolved == "" {
+				unknown := -1
+				for i, item := range items {
+					if item.Unresolved == "" {
+						continue
+					}
+					if unknown != -1 {
+						unknown = -1
+						break
+					}
+					unknown = i
+				}
+				if unknown == -1 && len(items) == 1 && strings.Contains(normalize(text), "замени ") {
+					unknown = 0
+				}
+				position = unknown
+			}
+			if updated.Quantity <= 0 && len(updates) == 1 && count > 0 {
+				updated.Quantity = count
+			}
+			if position >= 0 {
+				if updated.Quantity <= 0 {
+					updated.Quantity = items[position].Quantity
+				}
+				items[position] = updated
+			} else {
+				if updated.Quantity <= 0 {
+					updated.Quantity = count
+				}
+				items = append(items, updated)
+			}
+		}
+	}
+	change.Values, change.Items = values, items
+	return change
 }
 
 func prefillDates(values map[string]string, text string, now time.Time) {

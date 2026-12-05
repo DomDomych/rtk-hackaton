@@ -25,3 +25,41 @@ func TestPrefillAndValidateRequest(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPastedRequestAndFollowUp(t *testing.T) {
+	action, _ := Find("create_request")
+	state := Snapshot{
+		Version: "7", DatasetID: "data",
+		Warehouses: []Entry{{ID: "A", Name: "Основной склад"}},
+		Materials:  []Entry{{SKU: "ONT", Name: "Терминал"}},
+	}
+	now := time.Now()
+	text := "**Создать заявку с номером R32 Склад основной, матреиал OND 1 штука, приоритет высокий** &#x20;"
+	draft := Prefill(action, Input{Text: text}, state, now)
+	if draft.Values["id"] != "R32" || draft.Values["warehouse"] != "A" || draft.Values["priority"] != "1" {
+		t.Fatalf("unexpected values: %#v", draft.Values)
+	}
+	if len(draft.Items) != 1 || draft.Items[0].Quantity != 1 || draft.Items[0].Unresolved != "OND" ||
+		draft.Items[0].SKU != "" || len(draft.Items[0].Suggestions) != 1 || draft.Items[0].Suggestions[0] != "ONT" {
+		t.Fatalf("unexpected suggestion: %#v", draft.Items)
+	}
+	if err := Validate(action, draft, nil); err == nil {
+		t.Fatal("unresolved material may be submitted")
+	}
+
+	followUp := "материал ONT, количество 2"
+	change := Prefill(action, Input{Text: followUp}, state, now)
+	draft = ContinueDraft(draft, change, followUp)
+	if len(draft.Items) != 1 || draft.Items[0].SKU != "ONT" || draft.Items[0].Quantity != 2 || draft.Items[0].Unresolved != "" ||
+		draft.Values["id"] != "R32" || draft.Values["warehouse"] != "A" {
+		t.Fatalf("unexpected continued draft: %#v", draft)
+	}
+	followUp = "приоритет средний"
+	draft = ContinueDraft(draft, Prefill(action, Input{Text: followUp}, state, now), followUp)
+	if draft.Values["priority"] != "2" {
+		t.Fatalf("priority was not updated: %#v", draft.Values)
+	}
+	if err := Validate(action, draft, nil); err != nil {
+		t.Fatal(err)
+	}
+}

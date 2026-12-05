@@ -20,12 +20,13 @@ type Job struct {
 	Result json.RawMessage `json:"result,omitempty"`
 	Error  string          `json:"error,omitempty"`
 	Text   string          `json:"text,omitempty"`
+	Parent string          `json:"parent,omitempty"`
 }
 type Task struct {
 	Job
 	Attempt int
 	Input   assistant.Input
-	Confirm *assistant.Draft
+	Source  *assistant.Draft
 }
 
 var ErrLimit = errors.New("active task limit")
@@ -45,7 +46,7 @@ CREATE INDEX IF NOT EXISTS assistant_job_owner ON assistant_job(owner,created DE
 	})
 }
 
-func (s Store) Enqueue(ctx context.Context, owner, parent string, input assistant.Input) (Job, error) {
+func (s Store) Enqueue(ctx context.Context, owner, parent string, input assistant.Input, continuation bool) (Job, error) {
 	var job Job
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(1875417623)`); err != nil {
@@ -54,10 +55,13 @@ func (s Store) Enqueue(ctx context.Context, owner, parent string, input assistan
 		kind := "interpret"
 		var draft *assistant.Draft
 		if parent != "" {
-			existing := tx.QueryRow(ctx, `SELECT id,kind,status,result,error FROM assistant_job WHERE owner=$1 AND parent=$2`, owner, parent)
-			err := existing.Scan(&job.ID, &job.Kind, &job.Status, &job.Result, &job.Error)
+			existing := tx.QueryRow(ctx, `SELECT id,kind,status,result,error,COALESCE(parent,'') FROM assistant_job WHERE owner=$1 AND parent=$2`, owner, parent)
+			err := existing.Scan(&job.ID, &job.Kind, &job.Status, &job.Result, &job.Error, &job.Parent)
 			if err == nil {
-				return nil
+				if !continuation && job.Kind == "execute" {
+					return nil
+				}
+				return ErrDraft
 			}
 			if !errors.Is(err, pgx.ErrNoRows) {
 				return err
@@ -76,23 +80,25 @@ func (s Store) Enqueue(ctx context.Context, owner, parent string, input assistan
 				return ErrDraft
 			}
 			draft = result.Draft
-			for key, val := range input.Values {
-				draft.Values[key] = val
-			}
-			if input.Items != nil {
-				draft.Items = input.Items
-			}
 			if len(input.Attachment) == 0 {
 				input.Attachment = original.Attachment
 			}
-			action, ok := assistant.Find(draft.Action)
-			if !ok {
-				return ErrDraft
+			if !continuation {
+				for key, val := range input.Values {
+					draft.Values[key] = val
+				}
+				if input.Items != nil {
+					draft.Items = input.Items
+				}
+				action, ok := assistant.Find(draft.Action)
+				if !ok {
+					return ErrDraft
+				}
+				if err = assistant.Validate(action, *draft, input.Attachment); err != nil {
+					return Problem{err.Error()}
+				}
+				kind = "execute"
 			}
-			if err = assistant.Validate(action, *draft, input.Attachment); err != nil {
-				return Problem{err.Error()}
-			}
-			kind = "execute"
 		}
 		var own, total int
 		if err := tx.QueryRow(ctx, `SELECT count(*) FILTER(WHERE owner=$1),count(*) FROM assistant_job WHERE status IN ('queued','running')`, owner).Scan(&own, &total); err != nil {
@@ -103,7 +109,7 @@ func (s Store) Enqueue(ctx context.Context, owner, parent string, input assistan
 		}
 		id := rand.Text()
 		_, err := tx.Exec(ctx, `INSERT INTO assistant_job(id,owner,kind,input,draft,parent) VALUES($1,$2,$3,$4,$5,NULLIF($6,''))`, id, owner, kind, input, draft, parent)
-		job = Job{ID: id, Kind: kind, Status: "queued"}
+		job = Job{ID: id, Kind: kind, Status: "queued", Parent: parent}
 		return err
 	})
 	return job, err
@@ -111,12 +117,12 @@ func (s Store) Enqueue(ctx context.Context, owner, parent string, input assistan
 
 func (s Store) Get(ctx context.Context, owner, id string) (Job, error) {
 	var job Job
-	err := s.Pool.QueryRow(ctx, `SELECT id,kind,status,result,error,COALESCE(input->>'text','') FROM assistant_job WHERE owner=$1 AND id=$2`, owner, id).Scan(&job.ID, &job.Kind, &job.Status, &job.Result, &job.Error, &job.Text)
+	err := s.Pool.QueryRow(ctx, `SELECT id,kind,status,result,error,COALESCE(input->>'text',''),COALESCE(parent,'') FROM assistant_job WHERE owner=$1 AND id=$2`, owner, id).Scan(&job.ID, &job.Kind, &job.Status, &job.Result, &job.Error, &job.Text, &job.Parent)
 	return job, err
 }
 
 func (s Store) Recent(ctx context.Context, owner string) ([]Job, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT id,kind,status,result,error,COALESCE(input->>'text','') FROM assistant_job WHERE owner=$1 AND created>now()-interval '24 hours' ORDER BY created DESC LIMIT 20`, owner)
+	rows, err := s.Pool.Query(ctx, `SELECT id,kind,status,result,error,COALESCE(input->>'text',''),COALESCE(parent,'') FROM assistant_job WHERE owner=$1 AND created>now()-interval '24 hours' ORDER BY created DESC LIMIT 20`, owner)
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +130,7 @@ func (s Store) Recent(ctx context.Context, owner string) ([]Job, error) {
 	result := make([]Job, 0)
 	for rows.Next() {
 		var job Job
-		if err = rows.Scan(&job.ID, &job.Kind, &job.Status, &job.Result, &job.Error, &job.Text); err != nil {
+		if err = rows.Scan(&job.ID, &job.Kind, &job.Status, &job.Result, &job.Error, &job.Text, &job.Parent); err != nil {
 			return nil, err
 		}
 		result = append(result, job)
@@ -170,7 +176,7 @@ RETURNING id,kind,attempts,input,draft`, id, token).Scan(&task.ID, &task.Kind, &
 		return task, err
 	}
 	if len(draft) > 0 {
-		err = json.Unmarshal(draft, &task.Confirm)
+		err = json.Unmarshal(draft, &task.Source)
 	}
 	return task, err
 }
@@ -180,7 +186,8 @@ func (s Store) Finish(ctx context.Context, id, token string, result assistant.Re
 	if problem != "" {
 		status = "failed"
 	}
-	_, err := s.Pool.Exec(ctx, `UPDATE assistant_job SET status=$3,result=$4,error=$5,lease=NULL,lease_token=NULL WHERE id=$1 AND lease_token=$2`, id, token, status, result, problem)
+	_, err := s.Pool.Exec(ctx, `UPDATE assistant_job SET status=$3,result=$4,error=$5,lease=NULL,lease_token=NULL,
+parent=CASE WHEN kind='interpret' AND $3='failed' THEN NULL ELSE parent END WHERE id=$1 AND lease_token=$2`, id, token, status, result, problem)
 	return err
 }
 
