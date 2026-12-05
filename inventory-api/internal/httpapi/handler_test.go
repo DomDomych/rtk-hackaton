@@ -441,6 +441,7 @@ func TestRequestLimits(t *testing.T) {
 	}
 
 	request := httptest.NewRequest(http.MethodPost, "/api/inventory/warehouses", strings.NewReader("{not json"))
+	request.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
 	if recorder.Code != http.StatusBadRequest {

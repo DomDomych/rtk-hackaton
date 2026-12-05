@@ -8,6 +8,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"time"
 
 	"rtk-hackaton/logistics/internal/jobs"
 )
@@ -26,11 +27,14 @@ type handler struct {
 	store   JobReader
 }
 
-func NewHandler(service Backend, store JobReader) http.Handler {
+func NewHandler(service Backend, store JobReader, probe func(context.Context) error) http.Handler {
 	h := handler{service, store}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", health)
-	mux.HandleFunc("GET /api/logistics/healthz", health)
+	readiness := ready(probe)
+	mux.HandleFunc("GET /readyz", readiness)
+	mux.HandleFunc("GET /api/logistics/healthz", readiness)
+	mux.HandleFunc("GET /api/logistics/readyz", readiness)
 	mux.HandleFunc("POST /api/logistics/jobs", h.submit)
 	mux.HandleFunc("GET /api/logistics/jobs/{jobId}", h.job)
 	mux.HandleFunc("POST /api/logistics/plans/{planId}/dispatch", h.dispatch)
@@ -41,10 +45,22 @@ func health(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
+func ready(probe func(context.Context) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if err := probe(ctx); err != nil {
+			writeError(w, r, jobs.ErrUnavailable)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+	}
+}
+
 func (h handler) submit(w http.ResponseWriter, r *http.Request) {
 	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || media != "application/json" {
-		writeError(w, r, jobs.ErrInvalid)
+		writeError(w, r, jobs.Problem{Status: http.StatusUnsupportedMediaType, Failure: jobs.Failure{Code: "UNSUPPORTED_MEDIA_TYPE", Message: "Ожидается Content-Type: application/json"}})
 		return
 	}
 	var input struct {

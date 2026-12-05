@@ -19,5 +19,11 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	log.Print("logistics-worker started")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		deps.Queue.RunFailures(ctx, deps.Service.Fail)
+	}()
 	deps.Queue.Run(ctx, deps.Service.Process)
+	<-done
 }

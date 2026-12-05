@@ -11,6 +11,10 @@ import (
 
 func handleImport(service *inventory.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if err := requireJSON(r); err != nil {
+			writeServiceError(w, r, err)
+			return
+		}
 		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 2<<20))
 		if err != nil {
 			var limit *http.MaxBytesError

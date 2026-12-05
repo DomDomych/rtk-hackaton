@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"mime"
 	"net/http"
 
 	"rtk-hackaton/inventory-api/internal/inventory"
@@ -35,6 +36,7 @@ var statusByCode = map[string]int{
 	inventory.CodeShipmentsInTransit:    http.StatusConflict,
 	inventory.CodeConflict:              http.StatusConflict,
 	inventory.CodeInternal:              http.StatusInternalServerError,
+	inventory.CodeUnsupportedMediaType:  http.StatusUnsupportedMediaType,
 }
 
 var messageByCode = map[string]string{
@@ -60,6 +62,9 @@ var messageByCode = map[string]string{
 }
 
 func decodeBody(w http.ResponseWriter, r *http.Request, limit int64, target any) error {
+	if err := requireJSON(r); err != nil {
+		return err
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
@@ -76,6 +81,14 @@ func decodeBody(w http.ResponseWriter, r *http.Request, limit int64, target any)
 			return &inventory.Error{Code: inventory.CodePayloadTooLarge, Message: "Размер запроса превышен"}
 		}
 		return &inventory.Error{Code: inventory.CodeInvalidRequest, Message: "Ожидался один JSON-документ"}
+	}
+	return nil
+}
+
+func requireJSON(r *http.Request) error {
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "application/json" {
+		return &inventory.Error{Code: inventory.CodeUnsupportedMediaType, Message: "Ожидается Content-Type: application/json"}
 	}
 	return nil
 }

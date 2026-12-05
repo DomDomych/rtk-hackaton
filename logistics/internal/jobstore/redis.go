@@ -108,6 +108,32 @@ func (s Store) Finish(ctx context.Context, state jobs.State, token string, plans
 	return nil
 }
 
+var fail = redis.NewScript(`
+local raw = redis.call('GET', KEYS[1])
+if raw then
+  local job = cjson.decode(raw)
+  if job.status == 'completed' or job.status == 'failed' then return 0 end
+end
+if redis.call('EXISTS', KEYS[2]) == 1 then return -1 end
+redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
+return 1
+`)
+
+func (s Store) Fail(ctx context.Context, state jobs.State, ttl time.Duration) error {
+	raw, err := json.Marshal(state)
+	if err != nil {
+		return jobs.ErrUnavailable
+	}
+	result, err := fail.Run(ctx, s.Client, []string{jobKey(state.ID), leaseKey(state.ID)}, raw, ttl.Milliseconds()).Int()
+	if err != nil {
+		return jobs.ErrUnavailable
+	}
+	if result == -1 {
+		return jobs.ErrBusy
+	}
+	return nil
+}
+
 func get[T any](ctx context.Context, client *redis.Client, key string, missing error) (T, error) {
 	var value T
 	raw, err := client.Get(ctx, key).Bytes()

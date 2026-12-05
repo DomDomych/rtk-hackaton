@@ -1,6 +1,7 @@
 package inventory
 
 import (
+	"math"
 	"sort"
 	"strconv"
 	"sync"
@@ -170,10 +171,14 @@ func (tx *Tx) DeleteStock(warehouseID, sku string) {
 	delete(tx.state.stock, key)
 }
 
-func (tx *Tx) AddOnHand(warehouseID, sku string, quantity int64) {
+func (tx *Tx) AddOnHand(warehouseID, sku string, quantity int64) error {
 	item := tx.Stock(warehouseID, sku)
+	if quantity < 0 || item.OnHand < 0 || quantity > math.MaxInt64-item.OnHand {
+		return validationError("Итоговый остаток выходит за допустимый диапазон")
+	}
 	item.OnHand += quantity
 	tx.SetStock(item)
+	return nil
 }
 
 func (tx *Tx) AddReserved(warehouseID, sku string, quantity int64) {

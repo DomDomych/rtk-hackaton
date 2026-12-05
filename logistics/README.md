@@ -6,6 +6,8 @@
 
 Из корня репозитория запустите `docker compose --env-file .env.example up --build`. Для сборки только образов логистики используйте `docker compose --env-file .env.example build logistics-api logistics-worker`. Вне Compose используйте `go -C logistics run ./cmd/api` и `go -C logistics run ./cmd/worker`, передав адреса через `REDIS_ADDR`, `RABBITMQ_URL` и `INVENTORY_GRPC_TARGET`.
 
+`GET /healthz` проверяет процесс. `GET /readyz` и `GET /api/logistics/healthz` проверяют Redis, RabbitMQ и gRPC-готовность складского сервиса. Расчёт выполняется максимум пять раз. После исчерпания попыток воркер отправляет задание в очередь `<RABBITMQ_QUEUE>.failed` и сохраняет статус `failed` после восстановления Redis.
+
 | Операция | Вход | Результат |
 | --- | --- | --- |
 | `POST /api/logistics/jobs` | JSON с `datasetId` и `requestId` | `202` с `jobId` после подтверждения RabbitMQ |

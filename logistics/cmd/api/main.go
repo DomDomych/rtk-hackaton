@@ -29,7 +29,7 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	server := &http.Server{
-		Addr: runtime.Env("HTTP_ADDR", ":8080"), Handler: httpapi.NewHandler(deps.Service, deps.Store),
+		Addr: runtime.Env("HTTP_ADDR", ":8080"), Handler: httpapi.NewHandler(deps.Service, deps.Store, deps.Ready),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 12 * time.Second, IdleTimeout: 60 * time.Second,
 	}
 	result := make(chan error, 1)

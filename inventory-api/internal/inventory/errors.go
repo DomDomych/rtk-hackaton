@@ -8,6 +8,7 @@ import (
 const (
 	CodeInvalidRequest        = "INVALID_REQUEST"
 	CodePayloadTooLarge       = "PAYLOAD_TOO_LARGE"
+	CodeUnsupportedMediaType  = "UNSUPPORTED_MEDIA_TYPE"
 	CodeMethodNotAllowed      = "METHOD_NOT_ALLOWED"
 	CodeValidationFailed      = "VALIDATION_FAILED"
 	CodeNotFound              = "NOT_FOUND"

@@ -28,6 +28,38 @@ func TestDemoScenario(t *testing.T) {
 	checkDemo(t, NewHandler(inventory.NewService(store)))
 }
 
+func TestOverflowLeavesStockUnchanged(t *testing.T) {
+	service := inventory.NewService(inventory.NewStore())
+	handler := NewHandler(service)
+	input := []byte(`{"stock":{"A":9223372036854775807,"B":2},"requests":[]}`)
+	request := httptest.NewRequest("POST", "/api/inventory/import", bytes.NewReader(input))
+	request.Header.Set("Content-Type", "text/plain")
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	expectCode(t, response, http.StatusUnsupportedMediaType)
+
+	imported := call(handler, "POST", "/import", input)
+	expectCode(t, imported, http.StatusOK)
+	before := call(handler, "GET", "/state", nil).Body.String()
+	state := decode[stateViewDTO](t, imported)
+	payload, err := json.Marshal(map[string]any{
+		"expectedVersion": state.Version,
+		"items":           []itemDTO{{SKU: "B", Quantity: 1}, {SKU: "A", Quantity: 1}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expectCode(t, call(handler, "POST", "/warehouses/default/stock-receipts", payload), http.StatusUnprocessableEntity)
+	if after := call(handler, "GET", "/state", nil).Body.String(); after != before {
+		t.Fatal("failed receipt changed inventory or version")
+	}
+	unsupported := call(handler, "POST", "/export", nil)
+	expectCode(t, unsupported, http.StatusMethodNotAllowed)
+	if allow := unsupported.Header().Get("Allow"); !strings.Contains(allow, "GET") {
+		t.Fatalf("missing allowed methods: %q", allow)
+	}
+}
+
 func TestPostgresDemoScenario(t *testing.T) {
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {
@@ -187,7 +219,11 @@ func checkDemo(t *testing.T, handler http.Handler) {
 
 func call(handler http.Handler, method, path string, body []byte) *httptest.ResponseRecorder {
 	response := httptest.NewRecorder()
-	handler.ServeHTTP(response, httptest.NewRequest(method, "/api/inventory"+path, bytes.NewReader(body)))
+	request := httptest.NewRequest(method, "/api/inventory"+path, bytes.NewReader(body))
+	if body != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	handler.ServeHTTP(response, request)
 	return response
 }
 

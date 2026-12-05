@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	healthv1 "google.golang.org/grpc/health/grpc_health_v1"
 	inventoryv1 "rtk-hackaton/contracts/inventory/v1"
 	"rtk-hackaton/inventory-api/internal/grpcapi"
 	"rtk-hackaton/inventory-api/internal/httpapi"
@@ -41,6 +42,7 @@ func run() error {
 	service := inventory.NewService(inventory.NewPersistentStore(store))
 	grpcServer := grpc.NewServer()
 	inventoryv1.RegisterInventoryServiceServer(grpcServer, grpcapi.New(service))
+	healthv1.RegisterHealthServer(grpcServer, grpcapi.Health{Ping: store.Ping})
 	listener, err := net.Listen("tcp", env("GRPC_ADDR", ":9090"))
 	if err != nil {
 		return err

@@ -139,7 +139,9 @@ func (s *Service) ReceiveStock(warehouseID string, items []ItemQuantity, expecte
 		}
 		tx.BumpVersion()
 		for _, item := range items {
-			tx.AddOnHand(warehouseID, item.SKU, item.Quantity)
+			if err := tx.AddOnHand(warehouseID, item.SKU, item.Quantity); err != nil {
+				return err
+			}
 		}
 		tx.allocate()
 		view = tx.StateView()
@@ -179,7 +181,9 @@ func (s *Service) ReceiveShipment(shipmentID string) (Shipment, string, error) {
 		}
 		tx.BumpVersion()
 		for _, item := range current.Items {
-			tx.AddOnHand(current.ToWarehouseID, item.SKU, item.Quantity)
+			if err := tx.AddOnHand(current.ToWarehouseID, item.SKU, item.Quantity); err != nil {
+				return err
+			}
 		}
 		if request, ok := tx.Request(current.RequestID); ok && request.Status == StatusWaitingDelivery {
 			for _, item := range current.Items {

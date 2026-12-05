@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"context"
 	"errors"
 	"net"
 	"net/url"
@@ -10,6 +11,7 @@ import (
 	"github.com/redis/go-redis/v9"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	healthv1 "google.golang.org/grpc/health/grpc_health_v1"
 	inventoryv1 "rtk-hackaton/contracts/inventory/v1"
 	"rtk-hackaton/logistics/internal/broker"
 	"rtk-hackaton/logistics/internal/inventoryrpc"
@@ -63,6 +65,25 @@ func Open() (*Dependencies, error) {
 func (d *Dependencies) Close() {
 	_ = d.redis.Close()
 	_ = d.grpc.Close()
+}
+
+func (d *Dependencies) Ready(ctx context.Context) error {
+	if err := d.redis.Ping(ctx).Err(); err != nil {
+		return err
+	}
+	if err := d.Queue.Ping(ctx); err != nil {
+		return err
+	}
+	response, err := healthv1.NewHealthClient(d.grpc).Check(ctx, &healthv1.HealthCheckRequest{
+		Service: inventoryv1.InventoryService_ServiceDesc.ServiceName,
+	})
+	if err != nil {
+		return err
+	}
+	if response.GetStatus() != healthv1.HealthCheckResponse_SERVING {
+		return errors.New("inventory is not ready")
+	}
+	return nil
 }
 
 func Env(key, fallback string) string {

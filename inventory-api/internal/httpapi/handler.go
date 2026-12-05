@@ -82,6 +82,9 @@ func jsonErrors(next http.Handler) http.Handler {
 				if status == http.StatusMethodNotAllowed {
 					code = inventory.CodeMethodNotAllowed
 					message = "Метод не поддерживается"
+					if allow := buffered.header.Get("Allow"); allow != "" {
+						w.Header().Set("Allow", allow)
+					}
 				}
 				log.Printf("request_id=%s error_code=%s method=%s path=%q", requestID(r), code, r.Method, r.URL.Path)
 				writeJSON(w, status, errorResponse{Error: errorBody{

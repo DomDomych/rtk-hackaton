@@ -55,7 +55,13 @@ func upstream(variable, fallback string) http.Handler {
 	}
 }
 
-func gateway(next http.Handler, allowedOrigin string) http.Handler {
+func gateway(next http.Handler, allowedOrigins string) http.Handler {
+	allowed := make(map[string]bool)
+	for _, origin := range strings.Split(allowedOrigins, ",") {
+		if origin = strings.TrimSpace(origin); origin != "" {
+			allowed[origin] = true
+		}
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requestID := rand.Text()
 		r.Header.Set("X-Request-ID", requestID)
@@ -63,19 +69,21 @@ func gateway(next http.Handler, allowedOrigin string) http.Handler {
 		w.Header().Add("Vary", "Origin")
 
 		origin := r.Header.Get("Origin")
-		if origin != "" && origin == allowedOrigin {
+		if allowed[origin] {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS")
 			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Request-ID")
 			w.Header().Set("Access-Control-Expose-Headers", "X-Request-ID, Content-Disposition")
 		}
-		if r.Method == http.MethodOptions && strings.HasPrefix(r.URL.Path, "/api/") {
-			if origin != "" && origin != allowedOrigin {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			if origin != "" && !allowed[origin] && r.Method != http.MethodGet && r.Method != http.MethodHead {
 				writeError(w, http.StatusForbidden, "ORIGIN_NOT_ALLOWED", "Источник запроса запрещён")
 				return
 			}
-			w.WriteHeader(http.StatusNoContent)
-			return
+			if r.Method == http.MethodOptions {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
 		}
 
 		start := time.Now()

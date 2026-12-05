@@ -107,6 +107,7 @@ type Store interface {
 	Begin(context.Context, string, string) (bool, error)
 	Finish(context.Context, State, string, []StoredPlan, time.Duration) error
 	Plan(context.Context, string) (StoredPlan, error)
+	Fail(context.Context, State, time.Duration) error
 }
 
 type Publisher interface {
@@ -193,6 +194,12 @@ func (s Service) Process(ctx context.Context, event Event) error {
 		state.Error = &problem.Failure
 	}
 	return s.Store.Finish(ctx, state, token, stored, s.PlanTTL)
+}
+
+func (s Service) Fail(ctx context.Context, event Event) error {
+	state := newState(event.JobID, Failed)
+	state.Error = &Failure{Code: "PROCESSING_FAILED", Message: "Лимит попыток расчёта исчерпан"}
+	return s.Store.Fail(ctx, state, s.PlanTTL+time.Minute)
 }
 
 func (s Service) snapshot(ctx context.Context, event Event) (planner.Snapshot, error) {

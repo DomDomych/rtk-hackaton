@@ -2,7 +2,9 @@ package runtime_test
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -54,7 +56,7 @@ func TestLogisticsRoundTrip(t *testing.T) {
 	done := make(chan struct{})
 	go func() { defer close(done); queue.Run(ctx, service.Process) }()
 	defer func() { cancel(); <-done }()
-	handler := httpapi.NewHandler(service, store)
+	handler := httpapi.NewHandler(service, store, func(ctx context.Context) error { return redisClient.Ping(ctx).Err() })
 
 	var state jobs.State
 	call(t, handler, http.MethodPost, "/api/logistics/jobs", `{"datasetId":"test","requestId":"R101"}`, http.StatusAccepted, &state)
@@ -97,6 +99,62 @@ func TestLogisticsRoundTrip(t *testing.T) {
 		t.Fatalf("dispatch retry: %+v", result)
 	}
 	call(t, handler, http.MethodPost, "/api/logistics/plans/unknown/dispatch", "", http.StatusGone, nil)
+}
+
+func TestRetryExhaustionSetsTerminalStatus(t *testing.T) {
+	redisAddr, rabbitURL := os.Getenv("TEST_REDIS_ADDR"), os.Getenv("TEST_RABBITMQ_URL")
+	if redisAddr == "" || rabbitURL == "" {
+		t.Skip("requires disposable Redis and RabbitMQ")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	redisClient := redis.NewClient(&redis.Options{Addr: redisAddr, ContextTimeoutEnabled: true})
+	defer redisClient.Close()
+	store := jobstore.Store{Client: redisClient}
+	queue := broker.New(rabbitURL, "logistics.retry.integration."+rand.Text())
+	service := jobs.Service{Store: store, Publisher: queue, PlanTTL: time.Minute}
+	var attempts atomic.Int32
+	workerDone, failuresDone := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(workerDone)
+		queue.Run(ctx, func(context.Context, jobs.Event) error {
+			attempts.Add(1)
+			return errors.New("test dependency failure")
+		})
+	}()
+	go func() {
+		defer close(failuresDone)
+		queue.RunFailures(ctx, service.Fail)
+	}()
+	defer func() {
+		cancel()
+		<-workerDone
+		<-failuresDone
+	}()
+
+	state, err := service.Submit(ctx, "dataset", "request", "trace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			t.Fatalf("job did not reach failed: %+v, %d attempts", state, attempts.Load())
+		case <-ticker.C:
+			state, err = store.Job(ctx, state.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if state.Status == jobs.Failed {
+				if state.Error == nil || state.Error.Code != "PROCESSING_FAILED" || attempts.Load() != 5 {
+					t.Fatalf("terminal job = %+v, %d attempts", state, attempts.Load())
+				}
+				return
+			}
+		}
+	}
 }
 
 func call(t *testing.T, handler http.Handler, method, path, body string, want int, out any) {
