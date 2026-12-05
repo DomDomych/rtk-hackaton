@@ -26,6 +26,7 @@ function proxy(req, res) {
   const incomingID = req.headers['x-request-id'];
   const requestId = typeof incomingID === 'string' && /^[a-zA-Z0-9._:-]{1,128}$/.test(incomingID)
     ? incomingID : randomUUID();
+  req.headers['x-request-id'] = requestId;
   const headers = { ...req.headers, host: gateway.host, 'x-request-id': requestId };
   delete headers.connection;
   delete headers.upgrade;
@@ -44,7 +45,7 @@ function proxy(req, res) {
 
   upstream.setTimeout(20_000, () => upstream.destroy(new Error('Gateway timeout')));
   upstream.on('error', (error) => {
-    console.error('gateway_proxy_error', { requestId, method: req.method, path: new URL(req.url, 'http://frontend').pathname, message: error.message });
+    console.error(JSON.stringify({ service: 'frontend', event: 'gateway_proxy_error', requestId, method: req.method, upstream: routeGroup((req.url ?? '').split('?')[0]), errorType: error.code || 'UPSTREAM_ERROR' }));
     if (res.headersSent) {
       res.destroy();
       return;
@@ -75,7 +76,8 @@ async function serveFile(req, res, pathname) {
     return;
   }
 
-  let selected = file;
+  let selected = pathname === '/api-docs' || pathname === '/api-docs/'
+    ? resolve(staticRoot, 'api-docs/index.html') : file;
   let info = await stat(selected).catch(() => null);
   if (!info?.isFile() && !extname(pathname)) {
     selected = resolve(staticRoot, 'index.html');
@@ -101,7 +103,21 @@ async function serveFile(req, res, pathname) {
   stream.pipe(res);
 }
 
+function routeGroup(pathname) {
+  if (pathname.startsWith('/api/')) return pathname.split('/')[2] || 'api';
+  if (pathname.startsWith('/api-docs')) return 'api-docs';
+  return 'static';
+}
+
 createServer((req, res) => {
+  if (typeof req.headers['x-request-id'] !== 'string' || !/^[a-zA-Z0-9._:-]{1,128}$/.test(req.headers['x-request-id'])) {
+    req.headers['x-request-id'] = randomUUID();
+  }
+  const started = process.hrtime.bigint();
+  res.on('finish', () => {
+    const route = routeGroup((req.url ?? '').split('?')[0]);
+    console.info(JSON.stringify({ service: 'frontend', event: 'http_request', requestId: req.headers['x-request-id'] || '', method: req.method, route, status: res.statusCode, durationMs: Number((process.hrtime.bigint() - started) / 1000000n) }));
+  });
   if (req.url.startsWith('/api/')) {
     proxy(req, res);
     return;

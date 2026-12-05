@@ -25,6 +25,19 @@ func TestCatalogCommandsRouteWithoutEmbeddings(t *testing.T) {
 	}
 }
 
+func TestSeasonalPurchasePrefill(t *testing.T) {
+	action, _ := Find("plan_seasonal_purchase")
+	state := Snapshot{Warehouses: []Entry{{ID: "default", Name: "Основной склад"}}}
+	draft := Prefill(action, Input{Text: "Рассчитай сезонную закупку с 2027-01"}, state, time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC))
+	if draft.Values["warehouse"] != "default" || draft.Values["from"] != "2027-01" ||
+		draft.Values["months"] != "3" || draft.Values["safetyPercent"] != "15" {
+		t.Fatalf("unexpected forecast fields: %+v", draft.Values)
+	}
+	if err := Validate(action, draft, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCommandsPrefillDispatcherFields(t *testing.T) {
 	state := Snapshot{
 		Warehouses: []Entry{{ID: "default", Name: "Основной склад"}, {ID: "N", Name: "Северный склад"}},

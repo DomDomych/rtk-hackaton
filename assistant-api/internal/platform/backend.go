@@ -16,11 +16,14 @@ import (
 )
 
 type Backend struct {
-	Client     *http.Client
-	Inventory  string
-	Logistics  string
-	Embeddings string
-	Location   *time.Location
+	Client      *http.Client
+	Inventory   string
+	Logistics   string
+	Forecast    string
+	Location    *time.Location
+	ModelClient *http.Client
+	ModelURL    string
+	ModelName   string
 }
 
 type Problem struct{ Message string }
@@ -81,22 +84,6 @@ func (b Backend) call(ctx context.Context, method, base, path string, body any, 
 		return nil, fmt.Errorf("invalid upstream JSON")
 	}
 	return data, nil
-}
-
-func (b Backend) Encode(ctx context.Context, texts []string) ([][]float64, error) {
-	result := make([][]float64, 0, len(texts))
-	for start := 0; start < len(texts); start += 16 {
-		raw, err := b.call(ctx, "POST", b.Embeddings, "/embed", map[string]any{"inputs": texts[start:min(start+16, len(texts))], "normalize": true, "truncate": true}, "")
-		if err != nil {
-			return nil, err
-		}
-		var rows [][]float64
-		if err = json.Unmarshal(raw, &rows); err != nil {
-			return nil, err
-		}
-		result = append(result, rows...)
-	}
-	return result, nil
 }
 
 func (b Backend) State(ctx context.Context) (assistant.Snapshot, error) {
@@ -231,6 +218,47 @@ func (b Backend) Read(ctx context.Context, a assistant.Action, d assistant.Draft
 		return result, nil
 	case "export_requests":
 		result.Download = "/api/inventory/requests/export"
+		return result, nil
+	case "plan_seasonal_purchase":
+		months, err := strconv.Atoi(values["months"])
+		if err != nil || (months != 1 && months != 3) {
+			return result, Problem{"Горизонт должен быть 1 или 3 месяца"}
+		}
+		safety, err := strconv.Atoi(values["safetyPercent"])
+		if err != nil || safety < 0 || safety > 40 {
+			return result, Problem{"Страховой запас должен быть от 0 до 40%"}
+		}
+		query := url.Values{"warehouseId": {values["warehouse"]}, "from": {values["from"]}, "months": {values["months"]}, "safetyPercent": {values["safetyPercent"]}}
+		if lead := values["leadTimeDays"]; lead != "" {
+			days, err := strconv.Atoi(lead)
+			if err != nil || days < 0 || days > 365 {
+				return result, Problem{"Срок поставки должен быть от 0 до 365 дней"}
+			}
+			query.Set("leadTimeDays", lead)
+		}
+		raw, err := b.call(ctx, "GET", b.Forecast, "/api/forecast/purchase-plan?"+query.Encode(), nil, "")
+		if err != nil {
+			return result, err
+		}
+		var plan struct {
+			HistorySource string   `json:"historySource"`
+			Warnings      []string `json:"warnings"`
+			Rows          []struct {
+				SKU                 string `json:"sku"`
+				Name                string `json:"name"`
+				RecommendedPurchase *int64 `json:"recommendedPurchase"`
+				EarlyPurchase       *int64 `json:"earlyPurchase"`
+				Quality             string `json:"quality"`
+			} `json:"rows"`
+		}
+		if err := json.Unmarshal(raw, &plan); err != nil {
+			return result, err
+		}
+		rows := make([]map[string]any, 0, len(plan.Rows))
+		for _, row := range plan.Rows {
+			rows = append(rows, map[string]any{"sku": row.SKU, "name": row.Name, "recommendedPurchase": row.RecommendedPurchase, "earlyPurchase": row.EarlyPurchase, "quality": row.Quality})
+		}
+		result.Data, _ = json.Marshal(map[string]any{"purchasePlan": rows, "historySource": plan.HistorySource, "warnings": plan.Warnings})
 		return result, nil
 	default:
 		return result, errors.New("unknown read action")

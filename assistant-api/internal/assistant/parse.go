@@ -239,6 +239,20 @@ func Prefill(a Action, input Input, state Snapshot, now time.Time) Draft {
 		values["request"] = strings.ToUpper(values["request"])
 	}
 	putOnly(values, "warehouse", stock)
+	if a.ID == "plan_seasonal_purchase" {
+		if values["warehouse"] == "" && len(state.Warehouses) == 1 {
+			values["warehouse"] = state.Warehouses[0].ID
+		}
+		values["from"] = now.Format("2006-01")
+		values["months"] = "3"
+		values["safetyPercent"] = "15"
+		if month := regexp.MustCompile(`\b20[0-9]{2}-(?:0[1-9]|1[0-2])\b`).FindString(text); month != "" {
+			values["from"] = month
+		}
+		if strings.Contains(strings.ToLower(text), "на месяц") {
+			values["months"] = "1"
+		}
+	}
 	putOnly(values, "material", parts)
 	if a.ID == "add_stock" && len(parts) == 1 {
 		for _, m := range state.Materials {

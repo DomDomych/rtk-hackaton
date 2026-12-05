@@ -40,9 +40,22 @@ func NewHandler(service Backend, store JobReader, probe func(context.Context) er
 	mux.HandleFunc("GET /api/logistics/jobs/{jobId}", h.job)
 	mux.HandleFunc("POST /api/logistics/plans/{planId}/dispatch", h.dispatch)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started := time.Now()
 		_, pattern := mux.Handler(r)
+		writer := &loggedResponse{ResponseWriter: w}
+		defer func() {
+			status := writer.status
+			if status == 0 {
+				status = http.StatusOK
+			}
+			route := pattern
+			if route == "" {
+				route = "unmatched"
+			}
+			log.Printf("service=logistics-api request_id=%s method=%s route=%q status=%d duration_ms=%d", r.Header.Get("X-Request-ID"), r.Method, route, status, time.Since(started).Milliseconds())
+		}()
 		if pattern != "" {
-			mux.ServeHTTP(w, r)
+			mux.ServeHTTP(writer, r)
 			return
 		}
 		allowed := make([]string, 0, 3)
@@ -54,13 +67,35 @@ func NewHandler(service Backend, store JobReader, probe func(context.Context) er
 			}
 		}
 		if len(allowed) != 0 {
-			w.Header().Set("Allow", strings.Join(allowed, ", "))
-			writeError(w, r, jobs.Problem{Status: http.StatusMethodNotAllowed, Failure: jobs.Failure{Code: "METHOD_NOT_ALLOWED", Message: "Метод не поддерживается"}})
+			writer.Header().Set("Allow", strings.Join(allowed, ", "))
+			writeError(writer, r, jobs.Problem{Status: http.StatusMethodNotAllowed, Failure: jobs.Failure{Code: "METHOD_NOT_ALLOWED", Message: "Метод не поддерживается"}})
 		} else {
-			writeError(w, r, jobs.Problem{Status: http.StatusNotFound, Failure: jobs.Failure{Code: "NOT_FOUND", Message: "Адрес не найден"}})
+			writeError(writer, r, jobs.Problem{Status: http.StatusNotFound, Failure: jobs.Failure{Code: "NOT_FOUND", Message: "Адрес не найден"}})
 		}
 	})
 }
+
+type loggedResponse struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *loggedResponse) WriteHeader(status int) {
+	if w.status != 0 {
+		return
+	}
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *loggedResponse) Write(data []byte) (int, error) {
+	if w.status == 0 {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(data)
+}
+
+func (w *loggedResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func health(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})

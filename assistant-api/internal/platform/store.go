@@ -27,6 +27,7 @@ type Job struct {
 type HistoryEntry struct {
 	ID      string    `json:"id"`
 	Text    string    `json:"text,omitempty"`
+	Message string    `json:"message,omitempty"`
 	Kind    string    `json:"kind"`
 	Status  string    `json:"status"`
 	Error   string    `json:"error,omitempty"`
@@ -35,6 +36,7 @@ type HistoryEntry struct {
 
 type Task struct {
 	Job
+	Owner   string
 	Attempt int
 	Input   assistant.Input
 	Source  *assistant.Draft
@@ -97,7 +99,7 @@ func (s Store) Enqueue(ctx context.Context, owner, parent string, input assistan
 			var raw json.RawMessage
 			var original assistant.Input
 			var originalInput json.RawMessage
-			if err = tx.QueryRow(ctx, `SELECT result,input,thread_id FROM assistant_job WHERE owner=$1 AND id=$2 AND kind='interpret' AND status='done' AND created>now()-interval '30 minutes'`, owner, parent).Scan(&raw, &originalInput, &threadID); err != nil {
+			if err = tx.QueryRow(ctx, `SELECT result,input,thread_id FROM assistant_job WHERE owner=$1 AND id=$2 AND kind='interpret' AND status='done' AND created>now()-interval '24 hours'`, owner, parent).Scan(&raw, &originalInput, &threadID); err != nil {
 				if errors.Is(err, pgx.ErrNoRows) {
 					return ErrDraft
 				}
@@ -191,7 +193,7 @@ func (s Store) Recent(ctx context.Context, owner string) ([]Job, error) {
 }
 
 func (s Store) History(ctx context.Context, owner, threadID string) ([]HistoryEntry, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT id,COALESCE(input->>'text',''),kind,status,error,created
+	rows, err := s.Pool.Query(ctx, `SELECT id,COALESCE(input->>'text',''),COALESCE(result->>'message',''),kind,status,error,created
     FROM assistant_job WHERE owner=$1 AND thread_id=$2 ORDER BY created,id`, owner, threadID)
 	if err != nil {
 		return nil, err
@@ -200,12 +202,33 @@ func (s Store) History(ctx context.Context, owner, threadID string) ([]HistoryEn
 	entries := make([]HistoryEntry, 0)
 	for rows.Next() {
 		var entry HistoryEntry
-		if err = rows.Scan(&entry.ID, &entry.Text, &entry.Kind, &entry.Status, &entry.Error, &entry.Created); err != nil {
+		if err = rows.Scan(&entry.ID, &entry.Text, &entry.Message, &entry.Kind, &entry.Status, &entry.Error, &entry.Created); err != nil {
 			return nil, err
 		}
 		entries = append(entries, entry)
 	}
 	return entries, rows.Err()
+}
+
+func (s Store) RecentContext(ctx context.Context, owner, threadID string) ([]ChatTurn, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT COALESCE(input->>'text',''),COALESCE(result->>'message','') FROM assistant_job
+WHERE owner=$1 AND thread_id=$2 AND status IN ('done','failed') ORDER BY created DESC,id DESC LIMIT 6`, owner, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	turns := make([]ChatTurn, 0, 6)
+	for rows.Next() {
+		var turn ChatTurn
+		if err := rows.Scan(&turn.Text, &turn.Message); err != nil {
+			return nil, err
+		}
+		turns = append(turns, turn)
+	}
+	for i, j := 0, len(turns)-1; i < j; i, j = i+1, j-1 {
+		turns[i], turns[j] = turns[j], turns[i]
+	}
+	return turns, rows.Err()
 }
 
 func (s Store) ClearHistory(ctx context.Context, owner string) error {
@@ -253,9 +276,9 @@ LIMIT 1 FOR UPDATE SKIP LOCKED`).Scan(&id, &kind)
 func (s Store) Claim(ctx context.Context, id, token string) (Task, error) {
 	var task Task
 	var raw, draft json.RawMessage
-	err := s.Pool.QueryRow(ctx, `UPDATE assistant_job SET status='running',lease=now()+interval '60 seconds',lease_token=$2,attempts=attempts+1
+	err := s.Pool.QueryRow(ctx, `UPDATE assistant_job SET status='running',lease=now()+interval '180 seconds',lease_token=$2,attempts=attempts+1
 WHERE id=$1 AND available<=now() AND (status='queued' OR (status='running' AND lease<now()))
-RETURNING id,kind,attempts,input,draft`, id, token).Scan(&task.ID, &task.Kind, &task.Attempt, &raw, &draft)
+RETURNING id,kind,attempts,input,draft,thread_id,owner`, id, token).Scan(&task.ID, &task.Kind, &task.Attempt, &raw, &draft, &task.ThreadID, &task.Owner)
 	if err != nil {
 		return task, err
 	}
@@ -266,6 +289,11 @@ RETURNING id,kind,attempts,input,draft`, id, token).Scan(&task.ID, &task.Kind, &
 		err = json.Unmarshal(draft, &task.Source)
 	}
 	return task, err
+}
+
+func (s Store) ReRoot(ctx context.Context, id string) error {
+	_, err := s.Pool.Exec(ctx, `UPDATE assistant_job SET parent=NULL,thread_id=id WHERE id=$1`, id)
+	return err
 }
 
 func (s Store) Finish(ctx context.Context, id, token string, result assistant.Result, problem string) error {

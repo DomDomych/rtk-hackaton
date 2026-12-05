@@ -3,8 +3,10 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"rtk-hackaton/inventory-api/internal/inventory"
 )
@@ -71,9 +73,21 @@ func (b *bufferedResponse) Write(data []byte) (int, error) {
 	return b.body.Write(data)
 }
 
-func jsonErrors(next http.Handler) http.Handler {
+func jsonErrors(next *http.ServeMux) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started := time.Now()
+		_, route := next.Handler(r)
+		if route == "" {
+			route = "unmatched"
+		}
 		buffered := &bufferedResponse{header: make(http.Header)}
+		defer func() {
+			status := buffered.status
+			if status == 0 {
+				status = http.StatusOK
+			}
+			log.Printf("service=inventory-api request_id=%s method=%s route=%q status=%d duration_ms=%d", r.Header.Get("X-Request-ID"), r.Method, route, status, time.Since(started).Milliseconds())
+		}()
 		next.ServeHTTP(buffered, r)
 		status := buffered.status
 		if status == 0 {

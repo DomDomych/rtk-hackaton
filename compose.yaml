@@ -2,7 +2,9 @@ name: rtk-hackaton
 
 services:
   frontend:
-    build: ./frontend
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
     environment:
       PORT: "3000"
       GATEWAY_URL: http://api-gateway:8080
@@ -121,8 +123,10 @@ services:
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_USER: ${RABBITMQ_USER:?set RABBITMQ_USER}
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}
-      EMBEDDINGS_URL: "${ASSISTANT_EMBEDDINGS_URL:-http://embeddings:80}"
+      ASSISTANT_MODEL_URL: http://ollama:11434
+      ASSISTANT_MODEL_NAME: "${ASSISTANT_MODEL_NAME:-qwen3:4b-instruct-2507-q4_K_M}"
       ASSISTANT_TIME_ZONE: "${ASSISTANT_TIME_ZONE:-Europe/Moscow}"
+      FORECAST_URL: http://forecast-api:8080
     depends_on:
       postgres:
         condition: service_healthy
@@ -137,6 +141,8 @@ services:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
+      assistant-model-init:
+        condition: service_completed_successfully
 
   forecast-api:
     profiles: ["forecast"]
@@ -152,19 +158,29 @@ services:
       timeout: 3s
       retries: 12
 
-  embeddings:
+  ollama:
     profiles: ["assistant"]
-    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.10
-    command: ["--model-id", "intfloat/multilingual-e5-small", "--tokenization-workers", "2", "--max-concurrent-requests", "16", "--max-batch-tokens", "2048"]
-    cpus: 2.0
-    environment:
-      OMP_NUM_THREADS: "2"
-      RAYON_NUM_THREADS: "2"
+    image: ollama/ollama:latest
     volumes:
-      - embeddings-data:/data
+      - ollama-data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+
+  assistant-model-init:
+    profiles: ["assistant"]
+    image: ollama/ollama:latest
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    command: ["pull", "${ASSISTANT_MODEL_NAME:-qwen3:4b-instruct-2507-q4_K_M}"]
+    depends_on:
+      ollama:
+        condition: service_healthy
 
 volumes:
   postgres-data:
   rabbitmq-data:
-  embeddings-data:
+  ollama-data:
   forecast-history:

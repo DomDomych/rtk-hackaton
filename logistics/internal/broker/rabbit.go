@@ -185,8 +185,10 @@ func readEvent(delivery amqp.Delivery) (jobs.Event, bool) {
 func handle(ctx context.Context, delivery amqp.Delivery, process, fail func(context.Context, jobs.Event) error) error {
 	event, valid := readEvent(delivery)
 	if !valid {
+		log.Print("service=logistics-worker outcome=rejected reason=invalid_message")
 		return delivery.Reject(false)
 	}
+	started := time.Now()
 	count := deliveryCount(delivery.Headers["x-delivery-count"])
 	until := time.Now().Add(32 * time.Second)
 	for {
@@ -194,6 +196,7 @@ func handle(ctx context.Context, delivery amqp.Delivery, process, fail func(cont
 		err := process(attempt, event)
 		cancel()
 		if err == nil {
+			log.Printf("service=logistics-worker job_id=%s trace_id=%s outcome=completed duration_ms=%d", event.JobID, event.TraceID, time.Since(started).Milliseconds())
 			return delivery.Ack(false)
 		}
 		if !errors.Is(err, jobs.ErrBusy) || time.Now().After(until) {
@@ -204,13 +207,13 @@ func handle(ctx context.Context, delivery amqp.Delivery, process, fail func(cont
 		}
 	}
 	if count >= deliveryLimit-1 {
-		log.Printf("job_id=%s trace_id=%s processing exhausted", event.JobID, event.TraceID)
+		log.Printf("service=logistics-worker job_id=%s trace_id=%s outcome=exhausted duration_ms=%d", event.JobID, event.TraceID, time.Since(started).Milliseconds())
 		if err := untilSaved(ctx, 5*time.Second, func(attempt context.Context) error { return fail(attempt, event) }); err != nil {
 			return err
 		}
 		return delivery.Ack(false)
 	}
-	log.Printf("job_id=%s trace_id=%s processing deferred attempt=%d", event.JobID, event.TraceID, count+1)
+	log.Printf("service=logistics-worker job_id=%s trace_id=%s outcome=deferred attempt=%d duration_ms=%d", event.JobID, event.TraceID, count+1, time.Since(started).Milliseconds())
 	if !pause(ctx, time.Second<<min(count, 2)) {
 		return ctx.Err()
 	}

@@ -15,6 +15,8 @@ import (
 
 	"google.golang.org/grpc"
 	healthv1 "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 	inventoryv1 "rtk-hackaton/contracts/inventory/v1"
 	"rtk-hackaton/inventory-api/internal/grpcapi"
 	"rtk-hackaton/inventory-api/internal/httpapi"
@@ -40,7 +42,16 @@ func run() error {
 	defer store.Close()
 
 	service := inventory.NewService(inventory.NewPersistentStore(store))
-	grpcServer := grpc.NewServer()
+	grpcServer := grpc.NewServer(grpc.UnaryInterceptor(func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+		started := time.Now()
+		response, err := handler(ctx, req)
+		requestID := ""
+		if values := metadata.ValueFromIncomingContext(ctx, "x-request-id"); len(values) > 0 {
+			requestID = values[0]
+		}
+		log.Printf("service=inventory-api transport=grpc request_id=%s method=%q grpc_code=%s duration_ms=%d", requestID, info.FullMethod, status.Code(err), time.Since(started).Milliseconds())
+		return response, err
+	}))
 	inventoryv1.RegisterInventoryServiceServer(grpcServer, grpcapi.New(service))
 	healthv1.RegisterHealthServer(grpcServer, grpcapi.Health{Ping: store.Ping})
 	listener, err := net.Listen("tcp", env("GRPC_ADDR", ":9090"))

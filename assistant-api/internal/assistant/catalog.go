@@ -65,6 +65,7 @@ var Catalog = []Action{
 	{"edit_route", "Изменить маршрут", []Field{from, to, cost, duration, {"newFrom", "Новый склад отправления", "warehouse", false}, {"newTo", "Новый склад назначения", "warehouse", false}}, true, []string{"измени маршрут", "обнови тариф маршрута"}},
 	{"delete_route", "Удалить маршрут", []Field{from, to}, true, []string{"удали маршрут", "убери маршрут"}},
 	{"plan_delivery", "Рассчитать перевозку", []Field{request}, false, []string{"рассчитай доставку", "подбери варианты перевозки", "покажи самый дешёвый план"}},
+	{"plan_seasonal_purchase", "Рассчитать сезонную закупку", []Field{warehouse, field("from", "Начальный месяц (ГГГГ-ММ)", "month"), field("months", "Горизонт: 1 или 3 месяца", "number"), field("safetyPercent", "Страховой запас, %", "number"), {"leadTimeDays", "Срок поставки, дней", "number", false}}, false, []string{"рассчитай сезонную закупку", "покажи сезонный план закупок", "спланируй закупки на сезон", "сезонное планирование"}},
 	{"dispatch_plan", "Отправить перевозку по плану", []Field{plan, request}, true, []string{"отправь перевозку", "отправь по плану", "подтверди отправку"}},
 	{"list_shipments", "Показать перевозки", []Field{{"request", "Заявка", "request", false}}, false, []string{"покажи перевозки", "что в пути", "где грузы"}},
 	{"receive_shipment", "Принять перевозку", []Field{shipment}, true, []string{"прими перевозку", "прими груз", "прими партию"}},

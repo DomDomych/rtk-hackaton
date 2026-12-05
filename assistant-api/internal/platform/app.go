@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/jackc/pgx/v5"
 	"rtk-hackaton/assistant-api/internal/assistant"
@@ -19,7 +20,6 @@ import (
 type App struct {
 	Store   Store
 	Backend Backend
-	Router  *assistant.Router
 }
 
 func (a App) Process(ctx context.Context, id string) error {
@@ -31,17 +31,20 @@ func (a App) Process(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	callCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	callCtx, cancel := context.WithTimeout(ctx, 150*time.Second)
+	started := time.Now()
 	result, err := a.process(callCtx, task)
 	cancel()
 	if err == nil {
+		log.Printf("service=assistant-worker job_id=%s kind=%s outcome=completed duration_ms=%d", id, task.Kind, time.Since(started).Milliseconds())
 		return a.Store.Finish(ctx, id, token, result, "")
 	}
 	var problem Problem
 	if errors.As(err, &problem) {
+		log.Printf("service=assistant-worker job_id=%s kind=%s outcome=rejected duration_ms=%d", id, task.Kind, time.Since(started).Milliseconds())
 		return a.Store.Finish(ctx, id, token, result, problem.Message)
 	}
-	log.Printf("assistant job=%s attempt=%d failed: %v", id, task.Attempt, err)
+	log.Printf("service=assistant-worker job_id=%s kind=%s attempt=%d outcome=error error_type=%T duration_ms=%d", id, task.Kind, task.Attempt, err, time.Since(started).Milliseconds())
 	if task.Attempt >= 3 {
 		return a.Store.Finish(ctx, id, token, result, "Сервис временно недоступен. Повторите запрос")
 	}
@@ -50,17 +53,43 @@ func (a App) Process(ctx context.Context, id string) error {
 
 func (a App) process(ctx context.Context, t Task) (assistant.Result, error) {
 	if t.Kind == "interpret" && t.Source != nil {
-		action, ok := assistant.Find(t.Source.Action)
-		if !ok {
-			return assistant.Result{}, Problem{"Действие недоступно"}
-		}
-		current, err := a.Backend.State(ctx)
+		state, err := a.Backend.State(ctx)
 		if err != nil {
 			return assistant.Result{}, err
 		}
-		update := assistant.Prefill(action, assistant.Input{Text: t.Input.Text}, current, time.Now().In(a.Backend.Location))
-		draft := assistant.ContinueDraft(*t.Source, update, t.Input.Text)
-		return assistant.Result{Draft: &draft, Message: "Черновик дополнен"}, nil
+		history, err := a.Store.RecentContext(ctx, t.Owner, t.ThreadID)
+		if err != nil {
+			return assistant.Result{}, err
+		}
+		parsed, err := a.Backend.Interpret(ctx, t.Input.Text, t.Source, history, state)
+		if err != nil {
+			return assistant.Result{}, err
+		}
+		recoverRequestReference(&parsed, t.Input.Text, state)
+		base := *t.Source
+		if parsed.EditType == "new" && parsed.Action != "" && base.Action != "" {
+			if err := a.Store.ReRoot(ctx, t.ID); err != nil {
+				return assistant.Result{}, err
+			}
+			base = assistant.Draft{}
+		}
+		if base.Action == "" {
+			action, ok := assistant.Find(parsed.Action)
+			if !ok {
+				return assistant.Result{}, Problem{"Не удалось определить действие. Уточните команду"}
+			}
+			base = assistant.Prefill(action, assistant.Input{}, state, time.Now().In(a.Backend.Location))
+		}
+		draft, question, err := assistant.ApplyInterpretation(base, parsed, state)
+		if err != nil {
+			log.Printf("service=assistant-worker job_id=%s interpretation_error=%v", t.ID, err)
+			return assistant.Result{}, Problem{"Не удалось разобрать команду. Попробуйте уточнить её"}
+		}
+		message := "Проверьте форму и подтвердите действие"
+		if question != "" {
+			message = question
+		}
+		return assistant.Result{Draft: &draft, Message: message}, nil
 	}
 	if t.Source != nil {
 		action, ok := assistant.Find(t.Source.Action)
@@ -89,33 +118,85 @@ func (a App) process(ctx context.Context, t Task) (assistant.Result, error) {
 	if actionID == "" && t.Input.Text == "" && len(t.Input.Attachment) > 0 {
 		actionID = "import_json"
 	}
-	if actionID == "" {
-		id, choices, err := a.Router.Match(ctx, t.Input.Text)
+	var parsed assistant.Interpretation
+	var state assistant.Snapshot
+	var err error
+	if t.Input.Text != "" {
+		state, err = a.Backend.State(ctx)
 		if err != nil {
 			return assistant.Result{}, err
 		}
-		if id == "" {
-			return assistant.Result{Choices: choices, Message: "Какое действие выполнить?"}, nil
+		parsed, err = a.Backend.Interpret(ctx, t.Input.Text, nil, nil, state)
+		if err != nil {
+			return assistant.Result{}, err
 		}
-		actionID = id
+		recoverRequestReference(&parsed, t.Input.Text, state)
+		if actionID == "" {
+			actionID = parsed.Action
+		}
+	}
+	if actionID == "" {
+		draft := assistant.Draft{Version: state.Version, DatasetID: state.DatasetID, Values: map[string]string{}}
+		return assistant.Result{Draft: &draft, Message: "Уточните, что нужно сделать с заявкой или складом?"}, nil
 	}
 	action, ok := assistant.Find(actionID)
 	if !ok {
 		return assistant.Result{}, Problem{"Действие недоступно"}
 	}
-	state, err := a.Backend.State(ctx)
-	if err != nil {
-		return assistant.Result{}, err
+	if state.Version == "" {
+		state, err = a.Backend.State(ctx)
+		if err != nil {
+			return assistant.Result{}, err
+		}
 	}
-	draft := assistant.Prefill(action, t.Input, state, time.Now().In(a.Backend.Location))
+	prefillInput := t.Input
+	if t.Input.Text != "" {
+		prefillInput.Text = ""
+	}
+	draft := assistant.Prefill(action, prefillInput, state, time.Now().In(a.Backend.Location))
+	question := ""
+	if t.Input.Text != "" {
+		draft, question, err = assistant.ApplyInterpretation(draft, parsed, state)
+		if err != nil {
+			log.Printf("service=assistant-worker job_id=%s interpretation_error=%v", t.ID, err)
+			return assistant.Result{}, Problem{"Не удалось разобрать команду. Попробуйте уточнить её"}
+		}
+	} else if len(action.Fields) > 0 {
+		draft, question, err = assistant.ApplyInterpretation(draft, assistant.Interpretation{Action: action.ID, EditType: "new"}, state)
+		if err != nil {
+			return assistant.Result{}, err
+		}
+	}
 	if action.Write || (t.Input.Action != "" && t.Input.Text == "" && len(action.Fields) > 0) ||
-		assistant.Validate(action, draft, t.Input.Attachment) != nil {
-		return assistant.Result{Draft: &draft, Message: action.Label}, nil
+		assistant.Validate(action, draft, t.Input.Attachment) != nil || question != "" {
+		if question == "" {
+			question = "Проверьте форму и подтвердите действие"
+		}
+		return assistant.Result{Draft: &draft, Message: question}, nil
 	}
 	if action.ID == "plan_delivery" {
 		return a.Backend.Execute(ctx, action, draft, nil, t.ID)
 	}
 	return a.Backend.Read(ctx, action, draft, state)
+}
+
+func recoverRequestReference(parsed *assistant.Interpretation, message string, state assistant.Snapshot) {
+	if parsed.Action != "get_request" {
+		return
+	}
+	if parsed.Fields == nil {
+		parsed.Fields = map[string]string{}
+	}
+	if parsed.Fields["request"] == "" {
+		for _, token := range strings.FieldsFunc(message, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+			for _, request := range state.Requests {
+				if strings.EqualFold(token, request.ID) {
+					parsed.Fields["request"] = request.ID
+				}
+			}
+		}
+	}
+	parsed.Items = nil
 }
 
 func (a App) Handler() http.Handler {
@@ -171,14 +252,47 @@ func (a App) Handler() http.Handler {
 		respond(w, http.StatusNotFound, map[string]string{"error": "Адрес не найден"})
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started := time.Now()
 		id := r.Header.Get("X-Request-ID")
 		if id == "" {
 			id = rand.Text()
 		}
-		w.Header().Set("X-Request-ID", id)
-		mux.ServeHTTP(w, r)
+		writer := &loggedResponse{ResponseWriter: w}
+		writer.Header().Set("X-Request-ID", id)
+		mux.ServeHTTP(writer, r)
+		status := writer.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		_, route := mux.Handler(r)
+		if route == "" {
+			route = "unmatched"
+		}
+		log.Printf("service=assistant-api request_id=%s method=%s route=%q status=%d duration_ms=%d", id, r.Method, route, status, time.Since(started).Milliseconds())
 	})
 }
+
+type loggedResponse struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *loggedResponse) WriteHeader(status int) {
+	if w.status != 0 {
+		return
+	}
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *loggedResponse) Write(data []byte) (int, error) {
+	if w.status == 0 {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(data)
+}
+
+func (w *loggedResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func (a App) clearHistory(w http.ResponseWriter, r *http.Request) {
 	err := a.Store.ClearHistory(r.Context(), owner(w, r))

@@ -53,15 +53,48 @@ func (a API) Handler() http.Handler {
 		problem(w, 404, "NOT_FOUND", "Адрес не найден")
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started := time.Now()
 		id := r.Header.Get("X-Request-ID")
 		if !validRequestID.MatchString(id) {
 			id = rand.Text()
 		}
-		w.Header().Set("X-Request-ID", id)
-		w.Header().Set("Cache-Control", "no-store")
-		mux.ServeHTTP(w, r)
+		writer := &loggedResponse{ResponseWriter: w}
+		writer.Header().Set("X-Request-ID", id)
+		writer.Header().Set("Cache-Control", "no-store")
+		mux.ServeHTTP(writer, r)
+		status := writer.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		_, route := mux.Handler(r)
+		if route == "" {
+			route = "unmatched"
+		}
+		log.Printf("service=forecast-api request_id=%s method=%s route=%q status=%d duration_ms=%d", id, r.Method, route, status, time.Since(started).Milliseconds())
 	})
 }
+
+type loggedResponse struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *loggedResponse) WriteHeader(status int) {
+	if w.status != 0 {
+		return
+	}
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *loggedResponse) Write(data []byte) (int, error) {
+	if w.status == 0 {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(data)
+}
+
+func (w *loggedResponse) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func method(allowed string, handle http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

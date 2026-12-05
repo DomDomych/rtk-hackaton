@@ -27,6 +27,7 @@ const columns: Record<string, string> = {
   fromWarehouseId: 'Откуда', toWarehouseId: 'Куда', costPerUnitKopecks: 'Коп. / ед.', durationMinutes: 'Минут',
   requestId: 'Заявка', quantity: 'Количество', items: 'Материалы', expectedArrivalAt: 'Ожидается',
   addedRequests: 'Новых заявок', addedWarehouses: 'Новых складов', skippedStockRows: 'Пропущенные строки остатков',
+  recommendedPurchase: 'Закупить', earlyPurchase: 'До сезона', quality: 'Качество прогноза', historySource: 'Источник истории', warnings: 'Предупреждения',
 };
 
 async function request<T>(path: string, value?: InputBody, method = value === undefined ? 'GET' : 'POST'): Promise<T> {
@@ -132,7 +133,6 @@ function DraftForm({ id, action, draft, state, submit, draftInputs }: {
   const [shipments, setShipments] = useState<{ value: string; label: string }[]>([]);
 
   useEffect(() => {
-    if (!action.fields?.some(field => field.kind === 'items')) return;
     draftInputs.set(id, () => {
       const current = form.getFieldsValue(true);
       const values = Object.fromEntries((action.fields ?? []).filter(field => field.kind !== 'items' && field.kind !== 'file')
@@ -215,7 +215,7 @@ function DraftForm({ id, action, draft, state, submit, draftInputs }: {
           }
           return <div key={row.key} className="assistant-position">
             {unresolved && <div className="assistant-material-options">
-              <Typography.Text type="secondary">Материал «{unresolved}» отсутствует в реестре.</Typography.Text>
+              <Typography.Text type="secondary">Уточните материал «{unresolved}».</Typography.Text>
               <Space wrap>
                 {suggestions.map(sku => <Button key={sku} size="small" onClick={() => chooseMaterial(sku)}>
                   Выбрать {materialOptions.find(option => option.value === sku)?.label ?? sku}
@@ -269,7 +269,7 @@ function DraftForm({ id, action, draft, state, submit, draftInputs }: {
       return <Form.Item key={field.key} name={field.key} label={field.label} rules={field.required ? [{ required: true, message: 'Заполните поле' }] : []}>
         {options ? <Select showSearch allowClear optionFilterProp="label" options={options} /> :
           field.kind === 'number' ? <InputNumber precision={0} min={0} /> :
-          <Input maxLength={256} type={field.kind === 'date' ? 'date' : 'text'} />}
+          <Input maxLength={256} type={field.kind === 'date' ? 'date' : field.kind === 'month' ? 'month' : 'text'} />}
       </Form.Item>;
     })}
     {action.write && <Form.Item name="confirmed" valuePropName="checked" rules={[{
@@ -313,7 +313,7 @@ function DeliveryPlans({ id, prepare }: { id: string; prepare: (input: InputBody
   </Card>)}</Space>;
 }
 
-type HistoryEntry = { id: string; text?: string; kind: string; status: Job['status']; error?: string; created: string };
+type HistoryEntry = { id: string; text?: string; message?: string; kind: string; status: Job['status']; error?: string; created: string };
 
 function DraftHistory({ threadId, revision }: { threadId: string; revision: string }) {
   const [open, setOpen] = useState(false);
@@ -336,6 +336,7 @@ function DraftHistory({ threadId, revision }: { threadId: string; revision: stri
     {error ? <Alert type="error" message={error} /> : entries
       ? <ol>{entries.map(entry => <li key={entry.id}>
           <div>{entry.text || (entry.kind === 'execute' ? 'Подтверждение формы' : 'Выбор действия в меню')}</div>
+          {entry.message && <div>{entry.message}</div>}
           <Typography.Text type="secondary">{new Date(entry.created).toLocaleString('ru-RU')} · {states[entry.status]}</Typography.Text>
           {entry.error && <div><Typography.Text type="danger">{entry.error}</Typography.Text></div>}
         </li>)}</ol>
@@ -475,6 +476,9 @@ export function AssistantPage({ state, reload }: { state: StateDto | null; reloa
         return <Card key={threadId} size="small" title={title}
           extra={<Tag color={latest.status === 'failed' ? 'error' : 'processing'}>{states[latest.status]}</Tag>}>
           {latest.error && <Alert type="error" showIcon message={latest.error} />}
+          {latest.status === 'failed' && latest.kind === 'interpret' && latest.text &&
+            <Button onClick={() => void send({ text: latest.text }, editable?.id)}>Повторить команду</Button>}
+          {result?.message && <Alert type={draft?.items?.some(item => item.unresolved) ? 'warning' : 'info'} showIcon message={result.message} />}
           {editable && draft && action && <>
               <Button type="link" onClick={() => { setSelectedDraft(editable.id); composer.current?.focus(); }}>
                 Дополнить сообщением

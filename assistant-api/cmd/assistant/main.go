@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"rtk-hackaton/assistant-api/internal/assistant"
 	"rtk-hackaton/assistant-api/internal/platform"
 )
 
@@ -44,13 +43,15 @@ func run() error {
 		return err
 	}
 	backend := platform.Backend{
-		Client:     &http.Client{Timeout: 12 * time.Second},
-		Inventory:  env("INVENTORY_URL", "http://inventory-api:8080"),
-		Logistics:  env("LOGISTICS_URL", "http://logistics-api:8080"),
-		Embeddings: env("EMBEDDINGS_URL", "http://embeddings:80"),
-		Location:   location,
+		Client:    &http.Client{Timeout: 12 * time.Second},
+		Inventory: env("INVENTORY_URL", "http://inventory-api:8080"),
+		Logistics: env("LOGISTICS_URL", "http://logistics-api:8080"),
+		Forecast:  env("FORECAST_URL", "http://forecast-api:8080"),
+		ModelURL:  env("ASSISTANT_MODEL_URL", "http://ollama:11434"),
+		ModelName: env("ASSISTANT_MODEL_NAME", "qwen3:4b-instruct-2507-q4_K_M"),
+		Location:  location,
 	}
-	app := platform.App{Store: store, Backend: backend, Router: &assistant.Router{Encoder: backend}}
+	app := platform.App{Store: store, Backend: backend}
 	brokerURL := url.URL{Scheme: "amqp", Host: net.JoinHostPort(env("RABBITMQ_HOST", "rabbitmq"), "5672"), User: url.UserPassword(os.Getenv("RABBITMQ_USER"), os.Getenv("RABBITMQ_PASSWORD")), Path: "/"}
 	broker := platform.Broker{URL: brokerURL.String()}
 	if len(os.Args) > 1 && os.Args[1] == "worker" {

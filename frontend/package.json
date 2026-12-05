@@ -8,7 +8,7 @@
     "start": "node server.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && node scripts/build-api-docs.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -22,6 +22,7 @@
     "@types/react": "18.3.18",
     "@types/react-dom": "18.3.5",
     "@vitejs/plugin-react": "5.2.0",
+    "swagger-ui-dist": "^5.31.0",
     "typescript": "5.7.3",
     "vite": "7.3.8",
     "vitest": "5.1.2"

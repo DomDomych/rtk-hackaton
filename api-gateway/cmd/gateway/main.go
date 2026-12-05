@@ -16,6 +16,7 @@ import (
 
 func main() {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /metrics", gatewayMetrics.serve)
 	mux.Handle("/api/inventory/", upstream("INVENTORY_URL", "http://inventory-api:8080"))
 	mux.Handle("/api/logistics/", upstream("LOGISTICS_URL", "http://logistics-api:8080"))
 	mux.Handle("/api/assistant/", upstream("ASSISTANT_URL", "http://assistant-api:8080"))
@@ -59,13 +60,14 @@ func upstream(variable, fallback string) http.Handler {
 		},
 		Transport: transport,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			log.Printf("request_id=%s upstream_error=%v", r.Header.Get("X-Request-ID"), err)
+			log.Printf("service=api-gateway request_id=%s upstream_error_type=%T", r.Header.Get("X-Request-ID"), err)
 			writeError(w, http.StatusServiceUnavailable, "UPSTREAM_UNAVAILABLE", "Сервис недоступен")
 		},
 	}
 }
 
 var validRequestID = regexp.MustCompile(`^[a-zA-Z0-9._:-]{1,128}$`)
+var gatewayMetrics requestMetrics
 
 func gateway(next http.Handler, allowedOrigins string) http.Handler {
 	allowed := make(map[string]bool)
@@ -102,8 +104,16 @@ func gateway(next http.Handler, allowedOrigins string) http.Handler {
 		}
 
 		start := time.Now()
-		next.ServeHTTP(w, r)
-		log.Printf("request_id=%s method=%s path=%q elapsed=%s", requestID, r.Method, r.URL.Path, time.Since(start))
+		writer := &statusWriter{ResponseWriter: w}
+		next.ServeHTTP(writer, r)
+		if writer.status == 0 {
+			writer.status = http.StatusOK
+		}
+		elapsed := time.Since(start)
+		if r.URL.Path != "/metrics" {
+			gatewayMetrics.observe(r.Method, serviceName(r.URL.Path), writer.status, elapsed)
+		}
+		log.Printf("service=api-gateway request_id=%s method=%s upstream=%s status=%d duration_ms=%d", requestID, r.Method, serviceName(r.URL.Path), writer.status, elapsed.Milliseconds())
 	})
 }
 
