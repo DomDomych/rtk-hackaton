@@ -82,3 +82,39 @@ func TestUnknownItemNameWithUnitsBeforeQuantity(t *testing.T) {
 		t.Fatalf("material did not resolve: %#v", result.Items)
 	}
 }
+
+func TestMaterialFollowUpsWithCommaAndUnitAbbreviations(t *testing.T) {
+	action, _ := Find("create_request")
+	state := Snapshot{Version: "7", DatasetID: "data", Materials: []Entry{
+		{SKU: "ONT", Name: "Терминал"}, {SKU: "CORD", Name: "Патч-корд"},
+	}}
+	now := time.Now()
+
+	for _, tc := range []struct {
+		text string
+		base []Item
+		want []Item
+	}{
+		{"материал OJAF, 2 штуа", nil, []Item{{Quantity: 2, Unresolved: "OJAF"}}},
+		{"ONT, 2", []Item{{Unresolved: "OJAF", Quantity: 1}}, []Item{{SKU: "ONT", Quantity: 2}}},
+		{"Добавь материал ONT, кол 2", []Item{{Unresolved: "OJAF", Quantity: 1}}, []Item{{Unresolved: "OJAF", Quantity: 1}, {SKU: "ONT", Quantity: 2}}},
+		{"Добавь материал ONT, кол. 2", []Item{{SKU: "CORD", Quantity: 3}}, []Item{{SKU: "CORD", Quantity: 3}, {SKU: "ONT", Quantity: 2}}},
+		{"ONT, 2, CORD, 5", nil, []Item{{SKU: "ONT", Quantity: 2}, {SKU: "CORD", Quantity: 5}}},
+		{"2 штуа", []Item{{SKU: "ONT", Quantity: 5}}, []Item{{SKU: "ONT", Quantity: 2}}},
+	} {
+		t.Run(tc.text, func(t *testing.T) {
+			base := Draft{Action: action.ID, Values: map[string]string{"id": "R32", "priority": "1"}, Items: tc.base}
+			change := Prefill(action, Input{Text: tc.text}, state, now)
+			result := ContinueDraft(base, change, tc.text)
+			if result.Values["id"] != "R32" || result.Values["priority"] != "1" || len(result.Items) != len(tc.want) {
+				t.Fatalf("unexpected draft: %+v", result)
+			}
+			for index, want := range tc.want {
+				got := result.Items[index]
+				if got.SKU != want.SKU || got.Unresolved != want.Unresolved || got.Quantity != want.Quantity {
+					t.Fatalf("position %d: %+v, want %+v", index, got, want)
+				}
+			}
+		})
+	}
+}
