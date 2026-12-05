@@ -8,7 +8,7 @@ import (
 
 func handleWarehouses(service *inventory.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		warehouses, err := service.Warehouses()
+		warehouses, err := service.WithContext(r.Context()).Warehouses()
 		if err != nil {
 			writeServiceError(w, r, err)
 			return
@@ -28,7 +28,7 @@ func handleCreateWarehouse(service *inventory.Service) http.HandlerFunc {
 			writeServiceError(w, r, err)
 			return
 		}
-		warehouse, version, err := service.CreateWarehouse(request.ID, request.Name, request.ExpectedVersion)
+		warehouse, version, err := service.WithContext(r.Context()).CreateWarehouse(request.ID, request.Name, request.ExpectedVersion)
 		if err != nil {
 			writeServiceError(w, r, err)
 			return
@@ -42,7 +42,7 @@ func handleCreateWarehouse(service *inventory.Service) http.HandlerFunc {
 
 func handleRoutes(service *inventory.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		routes, err := service.Routes()
+		routes, err := service.WithContext(r.Context()).Routes()
 		if err != nil {
 			writeServiceError(w, r, err)
 			return
@@ -75,7 +75,7 @@ func handlePutRoute(service *inventory.Service) http.HandlerFunc {
 			CostPerUnitKopecks: *request.CostPerUnitKopecks,
 			DurationMinutes:    *request.DurationMinutes,
 		}
-		stored, version, err := service.PutRoute(route, request.ExpectedVersion)
+		stored, version, err := service.WithContext(r.Context()).PutRoute(route, request.ExpectedVersion)
 		if err != nil {
 			writeServiceError(w, r, err)
 			return
@@ -91,7 +91,7 @@ func handleStockReceipt(service *inventory.Service) http.HandlerFunc {
 			writeServiceError(w, r, err)
 			return
 		}
-		view, err := service.ReceiveStock(r.PathValue("warehouseId"), fromItemDTOs(request.Items), request.ExpectedVersion)
+		view, err := service.WithContext(r.Context()).ReceiveStock(r.PathValue("warehouseId"), fromItemDTOs(request.Items), request.ExpectedVersion)
 		if err != nil {
 			writeServiceError(w, r, err)
 			return
@@ -103,7 +103,7 @@ func handleStockReceipt(service *inventory.Service) http.HandlerFunc {
 func handleShipments(service *inventory.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
-		shipments, err := service.Shipments(query.Get("status"), query.Get("warehouseId"))
+		shipments, err := service.WithContext(r.Context()).Shipments(query.Get("status"), query.Get("warehouseId"))
 		if err != nil {
 			writeServiceError(w, r, err)
 			return
@@ -118,7 +118,7 @@ func handleShipments(service *inventory.Service) http.HandlerFunc {
 
 func handleReceiveShipment(service *inventory.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		shipment, version, err := service.ReceiveShipment(r.PathValue("shipmentId"))
+		shipment, version, err := service.WithContext(r.Context()).ReceiveShipment(r.PathValue("shipmentId"))
 		if err != nil {
 			writeServiceError(w, r, err)
 			return
@@ -137,7 +137,7 @@ func handleCancelRequest(service *inventory.Service) http.HandlerFunc {
 			writeServiceError(w, r, err)
 			return
 		}
-		view, err := service.CancelRequest(r.PathValue("requestId"), request.ExpectedVersion)
+		view, err := service.WithContext(r.Context()).CancelRequest(r.PathValue("requestId"), request.ExpectedVersion)
 		if err != nil {
 			writeServiceError(w, r, err)
 			return
@@ -153,7 +153,12 @@ func handleMultiImport(service *inventory.Service) http.HandlerFunc {
 			writeServiceError(w, r, err)
 			return
 		}
-		view, err := service.MultiImport(request.dataset())
+		dataset, err := request.dataset()
+		if err != nil {
+			writeServiceError(w, r, err)
+			return
+		}
+		view, err := service.WithContext(r.Context()).MultiImport(dataset)
 		if err != nil {
 			writeServiceError(w, r, err)
 			return
@@ -164,7 +169,7 @@ func handleMultiImport(service *inventory.Service) http.HandlerFunc {
 
 func handleState(service *inventory.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		view, err := service.StateView()
+		view, err := service.WithContext(r.Context()).StateView()
 		if err != nil {
 			writeServiceError(w, r, err)
 			return

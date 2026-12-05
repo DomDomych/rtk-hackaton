@@ -1,0 +1,84 @@
+package httpapi
+
+import (
+	"errors"
+	"io"
+	"net/http"
+
+	"rtk-hackaton/inventory-api/internal/fileformat"
+	"rtk-hackaton/inventory-api/internal/inventory"
+)
+
+func handleImport(service *inventory.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 2<<20))
+		if err != nil {
+			var limit *http.MaxBytesError
+			code, message := inventory.CodeInvalidRequest, "Не удалось прочитать файл"
+			if errors.As(err, &limit) {
+				code, message = inventory.CodePayloadTooLarge, "Размер запроса превышен"
+			}
+			writeServiceError(w, r, &inventory.Error{Code: code, Message: message})
+			return
+		}
+		dataset, err := fileformat.Parse(raw)
+		if err != nil {
+			writeServiceError(w, r, &inventory.Error{Code: inventory.CodeValidationFailed, Message: err.Error()})
+			return
+		}
+		view, err := service.WithContext(r.Context()).ImportSingle(dataset)
+		if err != nil {
+			writeServiceError(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, toStateView(view))
+	}
+}
+
+func handleCancelReservation(service *inventory.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var request cancelRequest
+		if err := decodeBody(w, r, 4096, &request); err != nil {
+			writeServiceError(w, r, err)
+			return
+		}
+		view, err := service.WithContext(r.Context()).CancelReservation(r.PathValue("requestId"), request.ExpectedVersion)
+		if err != nil {
+			writeServiceError(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, toStateView(view))
+	}
+}
+
+func handleExport(service *inventory.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		view, err := service.WithContext(r.Context()).StateView()
+		if err != nil {
+			writeServiceError(w, r, err)
+			return
+		}
+		if view.DatasetID == "" {
+			const code = "DATASET_NOT_FOUND"
+			writeJSON(w, http.StatusNotFound, errorResponse{Error: errorBody{Code: code, Message: "Сначала загрузите набор данных", RequestID: requestID(r)}})
+			return
+		}
+		w.Header().Set("Content-Disposition", `attachment; filename="reservation-result.json"`)
+		if view.Mode != inventory.ModeSingle {
+			writeJSON(w, http.StatusOK, toStateView(view))
+			return
+		}
+		result := fileformat.Result{FreeStock: make(map[string]int64), Requests: make([]fileformat.ResultRequest, 0, len(view.Requests))}
+		for _, position := range view.Stock {
+			result.FreeStock[position.SKU] = position.Free()
+		}
+		for _, request := range view.Requests {
+			shortages := make(map[string]int64, len(request.Shortages))
+			for _, item := range request.Shortages {
+				shortages[item.SKU] = item.Quantity
+			}
+			result.Requests = append(result.Requests, fileformat.ResultRequest{ID: request.ID, Status: string(request.Status), Shortages: shortages})
+		}
+		writeJSON(w, http.StatusOK, result)
+	}
+}

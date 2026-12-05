@@ -71,7 +71,7 @@ func multiImportPayload() map[string]any {
 	}
 }
 
-func TestHealthAndNotImplemented(t *testing.T) {
+func TestHealthAndInvalidImport(t *testing.T) {
 	handler, _ := newTestHandler(t)
 
 	health := doJSON(t, handler, http.MethodGet, "/api/inventory/healthz", nil)
@@ -79,8 +79,8 @@ func TestHealthAndNotImplemented(t *testing.T) {
 		t.Fatalf("ожидался 200, получен %d", health.Code)
 	}
 	missing := doJSON(t, handler, http.MethodPost, "/api/inventory/import", map[string]any{})
-	if missing.Code != http.StatusNotImplemented {
-		t.Fatalf("ожидался 501, получен %d", missing.Code)
+	if missing.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("ожидался 422, получен %d", missing.Code)
 	}
 }
 
@@ -189,8 +189,8 @@ func TestMultiImportAndStateOverHTTP(t *testing.T) {
 	if view.Requests[0].Status != string(inventory.StatusWaiting) {
 		t.Fatalf("неожиданный статус заявки: %+v", view.Requests[0])
 	}
-	if view.Requests[0].Shortages == nil || len(view.Requests[0].Shortages) != 0 {
-		t.Fatalf("shortages должен быть пустым массивом: %s", imported.Body.String())
+	if len(view.Requests[0].Shortages) != 1 || view.Requests[0].Shortages[0] != (itemDTO{SKU: "A", Quantity: 3}) {
+		t.Fatalf("ожидался дефицит 3 A: %s", imported.Body.String())
 	}
 	if !strings.Contains(imported.Body.String(), `"datasetId"`) || !strings.Contains(imported.Body.String(), `"warehouseId"`) {
 		t.Fatalf("поля не в camelCase: %s", imported.Body.String())
@@ -241,7 +241,7 @@ func TestStockReceiptOverHTTP(t *testing.T) {
 	for _, item := range view.Stock {
 		if item.WarehouseID == "W1" && item.SKU == "A" {
 			found = true
-			if item.OnHand != 7 || item.Free != 7 {
+			if item.OnHand != 7 || item.Reserved != 5 || item.Free != 2 {
 				t.Fatalf("неожиданный остаток: %+v", item)
 			}
 		}

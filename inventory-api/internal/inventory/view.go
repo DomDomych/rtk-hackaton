@@ -28,7 +28,7 @@ func (tx *Tx) StateView() StateView {
 			Priority:    request.Priority,
 			Status:      request.Status,
 			Items:       request.Items,
-			Shortages:   []ItemQuantity{},
+			Shortages:   tx.shortages(request),
 		})
 	}
 	return StateView{

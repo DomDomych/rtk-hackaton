@@ -1,8 +1,15 @@
 FROM golang:1.24-alpine AS build
 WORKDIR /src
-COPY go.mod ./
-COPY cmd/ ./cmd/
-COPY internal/ ./internal/
+COPY inventory-api/go.mod inventory-api/go.sum ./inventory-api/
+COPY contracts/go.mod contracts/go.sum ./contracts/
+COPY reservation/go.mod ./reservation/
+WORKDIR /src/inventory-api
+RUN go mod download
+COPY inventory-api/cmd/ ./cmd/
+COPY inventory-api/internal/ ./internal/
+COPY inventory-api/migrations/ ./migrations/
+COPY contracts/inventory/ ../contracts/inventory/
+COPY reservation/ ../reservation/
 RUN CGO_ENABLED=0 go build -trimpath -o /bin/app ./cmd/api
 
 FROM alpine:3.22

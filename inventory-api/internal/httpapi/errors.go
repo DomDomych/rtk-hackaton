@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
 	"net/http"
 
@@ -47,7 +48,11 @@ func decodeBody(w http.ResponseWriter, r *http.Request, limit int64, target any)
 		}
 		return &inventory.Error{Code: inventory.CodeInvalidRequest, Message: "Некорректный JSON в запросе"}
 	}
-	if decoder.More() {
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		var maxBytesError *http.MaxBytesError
+		if errors.As(err, &maxBytesError) {
+			return &inventory.Error{Code: inventory.CodePayloadTooLarge, Message: "Размер запроса превышен"}
+		}
 		return &inventory.Error{Code: inventory.CodeInvalidRequest, Message: "Ожидался один JSON-документ"}
 	}
 	return nil

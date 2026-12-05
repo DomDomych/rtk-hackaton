@@ -777,8 +777,8 @@ func TestMultiImportKeepsReceivedShipmentHistory(t *testing.T) {
 	}
 
 	reimported := mustImport(t, service, standardDataset())
-	if reimported.Version != "1" {
-		t.Fatalf("новый набор должен начинаться с версии 1, получена %s", reimported.Version)
+	if reimported.Version != "5" {
+		t.Fatalf("после импорта должна сохраниться монотонная версия, получена %s", reimported.Version)
 	}
 	received, err := service.Shipments(string(ShipmentReceived), "")
 	if err != nil {

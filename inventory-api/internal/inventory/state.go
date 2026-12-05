@@ -4,11 +4,14 @@ import (
 	"sort"
 	"strconv"
 	"sync"
+
+	"rtk-hackaton/reservation"
 )
 
 type Store struct {
-	mu    sync.Mutex
-	state *storeState
+	mu      sync.Mutex
+	state   *storeState
+	backend Persistence
 }
 
 type storeState struct {
@@ -227,7 +230,7 @@ func (tx *Tx) Requests() []Request {
 		if requests[left].Priority != requests[right].Priority {
 			return requests[left].Priority < requests[right].Priority
 		}
-		return requests[left].ID < requests[right].ID
+		return reservation.CompareRequestIDs(requests[left].ID, requests[right].ID) < 0
 	})
 	return requests
 }
@@ -454,7 +457,7 @@ func (tx *Tx) ReplaceDataset(dataset Dataset) {
 		*tx.state = previous
 	})
 	tx.state.datasetID = dataset.ID
-	tx.state.version = 1
+	tx.state.version++
 	tx.state.mode = dataset.Mode
 	tx.state.warehouses = make(map[string]Warehouse, len(dataset.Warehouses))
 	for _, warehouse := range dataset.Warehouses {

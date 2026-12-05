@@ -2,23 +2,30 @@ package httpapi
 
 import (
 	"bytes"
-	"encoding/json"
+	"context"
 	"net/http"
 	"strings"
 
 	"rtk-hackaton/inventory-api/internal/inventory"
 )
 
-func NewHandler(service *inventory.Service) http.Handler {
+func NewHandler(service *inventory.Service, probes ...func(context.Context) error) http.Handler {
 	mux := http.NewServeMux()
+	health := func(w http.ResponseWriter, r *http.Request) {
+		if len(probes) != 0 && probes[0](r.Context()) != nil {
+			writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: errorBody{Code: "DEPENDENCY_UNAVAILABLE", Message: "Хранилище недоступно", RequestID: requestID(r)}})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	}
 	mux.HandleFunc("GET /healthz", health)
 	mux.HandleFunc("GET /api/inventory/healthz", health)
-	mux.HandleFunc("POST /api/inventory/import", notImplemented)
+	mux.HandleFunc("POST /api/inventory/import", handleImport(service))
 	mux.HandleFunc("POST /api/inventory/multi/import", handleMultiImport(service))
 	mux.HandleFunc("GET /api/inventory/state", handleState(service))
-	mux.HandleFunc("POST /api/inventory/requests/{requestId}/cancel-reservation", notImplemented)
+	mux.HandleFunc("POST /api/inventory/requests/{requestId}/cancel-reservation", handleCancelReservation(service))
 	mux.HandleFunc("POST /api/inventory/requests/{requestId}/cancel", handleCancelRequest(service))
-	mux.HandleFunc("GET /api/inventory/export", notImplemented)
+	mux.HandleFunc("GET /api/inventory/export", handleExport(service))
 	mux.HandleFunc("GET /api/inventory/warehouses", handleWarehouses(service))
 	mux.HandleFunc("POST /api/inventory/warehouses", handleCreateWarehouse(service))
 	mux.HandleFunc("POST /api/inventory/warehouses/{warehouseId}/stock-receipts", handleStockReceipt(service))
@@ -83,22 +90,5 @@ func jsonErrors(next http.Handler) http.Handler {
 		}
 		w.WriteHeader(status)
 		_, _ = w.Write(buffered.body.Bytes())
-	})
-}
-
-func health(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
-}
-
-func notImplemented(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusNotImplemented)
-	_ = json.NewEncoder(w).Encode(map[string]map[string]string{
-		"error": {
-			"code":      "NOT_IMPLEMENTED",
-			"message":   "Эндпоинт ещё не реализован",
-			"requestId": r.Header.Get("X-Request-ID"),
-		},
 	})
 }

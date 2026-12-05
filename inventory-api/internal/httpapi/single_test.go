@@ -1,0 +1,199 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"google.golang.org/protobuf/types/known/timestamppb"
+	inventoryv1 "rtk-hackaton/contracts/inventory/v1"
+	"rtk-hackaton/inventory-api/internal/fileformat"
+	"rtk-hackaton/inventory-api/internal/grpcapi"
+	"rtk-hackaton/inventory-api/internal/inventory"
+	"rtk-hackaton/inventory-api/internal/postgres"
+	"rtk-hackaton/reservation"
+)
+
+func TestDemoScenario(t *testing.T) {
+	store := inventory.NewStore()
+	checkDemo(t, NewHandler(inventory.NewService(store)))
+}
+
+func TestPostgresDemoScenario(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	connection, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close(ctx)
+	schema := pgx.Identifier{"test_inventory_" + strings.ToLower(rand.Text())}.Sanitize()
+	if _, err := connection.Exec(ctx, "CREATE SCHEMA "+schema); err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Exec(ctx, "DROP SCHEMA "+schema+" CASCADE")
+	isolated, err := url.Parse(dsn)
+	if err != nil || isolated.Scheme == "" {
+		t.Fatal("TEST_DATABASE_URL must be a URL")
+	}
+	query := isolated.Query()
+	query.Set("search_path", strings.Trim(schema, `"`))
+	isolated.RawQuery = query.Encode()
+	store, err := postgres.Open(ctx, isolated.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		defer store.Close()
+		checkDemo(t, NewHandler(inventory.NewService(inventory.NewPersistentStore(store)), store.Ping))
+	}()
+
+	reopened, err := postgres.Open(ctx, isolated.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	state, err := inventory.NewService(inventory.NewPersistentStore(reopened)).StateView()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Version != "2" || len(state.Stock) != 3 || state.Stock[2].SKU != "ONT" || state.Stock[2].Free() != 1 {
+		t.Fatalf("state did not persist: %+v", state)
+	}
+	service := inventory.NewService(inventory.NewPersistentStore(reopened))
+	handler := NewHandler(service, reopened.Ping)
+	multi, err := os.ReadFile("../../../logistics/testdata/multi-warehouse-demo.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := call(handler, "POST", "/multi/import", multi)
+	expectCode(t, response, 200)
+	loaded := decode[stateViewDTO](t, response)
+	rpc := grpcapi.New(service)
+	snapshot, err := rpc.GetPlanningSnapshot(ctx, &inventoryv1.GetPlanningSnapshotRequest{DatasetId: loaded.DatasetID, RequestId: "MA101"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Routes) != 4 {
+		t.Fatalf("expected 4 routes, got %v", snapshot.Routes)
+	}
+	plan := &inventoryv1.DispatchPlanRequest{
+		PlanId: "merge-test-plan", DatasetId: loaded.DatasetID, Version: loaded.Version, RequestId: "MA101",
+		ExpiresAt:  timestamppb.New(time.Now().Add(time.Minute)),
+		LocalHolds: []*inventoryv1.ItemQuantity{{Sku: "CORD", Quantity: 2}},
+		Transfers: []*inventoryv1.Transfer{
+			{FromWarehouseId: "B", ToWarehouseId: "A", PathWarehouseIds: []string{"B", "T", "A"}, Items: []*inventoryv1.ItemQuantity{{Sku: "ONT", Quantity: 2}}, CostKopecks: 100, DurationMinutes: 40},
+			{FromWarehouseId: "C", ToWarehouseId: "A", PathWarehouseIds: []string{"C", "A"}, Items: []*inventoryv1.ItemQuantity{{Sku: "CORD", Quantity: 2}}, CostKopecks: 80, DurationMinutes: 15},
+		},
+	}
+	dispatched, err := rpc.DispatchPlan(ctx, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(dispatched.Shipments) != 2 {
+		t.Fatalf("expected two shipments, got %v", dispatched.Shipments)
+	}
+	for _, entry := range dispatched.Shipments {
+		expectCode(t, call(handler, "POST", "/shipments/"+entry.Id+"/receive", nil), 200)
+	}
+	expectCode(t, call(handler, "POST", "/shipments/"+dispatched.Shipments[0].Id+"/receive", nil), 200)
+	final := decode[stateViewDTO](t, call(handler, "GET", "/state", nil))
+	if len(final.Requests) != 1 || final.Requests[0].Status != "reserved" ||
+		final.Stock[0].OnHand != 4 || final.Stock[0].Reserved != 4 || final.Stock[0].Held != 0 {
+		t.Fatalf("unexpected state after receiving both shipments: %+v", final)
+	}
+	replayed, err := rpc.DispatchPlan(ctx, plan)
+	if err != nil || len(replayed.Shipments) != 2 || replayed.Shipments[0].Id != dispatched.Shipments[0].Id {
+		t.Fatalf("dispatch replay: %v, %v", replayed, err)
+	}
+}
+
+func checkDemo(t *testing.T, handler http.Handler) {
+	t.Helper()
+	data, err := os.ReadFile("testdata/demo.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	imported := call(handler, "POST", "/import", data)
+	expectCode(t, imported, 200)
+	var state stateViewDTO
+	if err := json.Unmarshal(imported.Body.Bytes(), &state); err != nil {
+		t.Fatal(err)
+	}
+
+	before := call(handler, "GET", "/export", nil)
+	expectCode(t, before, 200)
+	var result fileformat.Result
+	if err := json.Unmarshal(before.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.FreeStock["ONT"] != 2 || result.FreeStock["CORD"] != 2 || result.FreeStock["ADAPTER"] != 1 ||
+		result.Requests[2].ID != "R102" || result.Requests[2].Status != reservation.Waiting ||
+		result.Requests[2].Shortages["CORD"] != 2 || result.Requests[2].Shortages["ONT"] != 2 {
+		t.Fatalf("unexpected original result: %+v", result)
+	}
+
+	expectCode(t, call(handler, "POST", "/import", []byte(`{"stock":null,"requests":[]}`)), 422)
+	if unchanged := call(handler, "GET", "/export", nil); !bytes.Equal(before.Body.Bytes(), unchanged.Body.Bytes()) {
+		t.Fatal("invalid import changed active state")
+	}
+
+	codes := make(chan int, 2)
+	for range 2 {
+		go func() {
+			body, _ := json.Marshal(map[string]string{"expectedVersion": state.Version})
+			codes <- call(handler, "POST", "/requests/R101/cancel-reservation", body).Code
+		}()
+	}
+	first, second := <-codes, <-codes
+	if min(first, second) != http.StatusOK || max(first, second) != http.StatusConflict {
+		t.Fatalf("expected one cancellation and one conflict, received %d and %d", first, second)
+	}
+	after := call(handler, "GET", "/export", nil)
+	expectCode(t, after, 200)
+	if !strings.HasPrefix(after.Header().Get("Content-Disposition"), "attachment;") {
+		t.Fatalf("export is not downloadable: %s", after.Header())
+	}
+	result = fileformat.Result{}
+	if err := json.Unmarshal(after.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	for _, request := range result.Requests {
+		want := reservation.Reserved
+		if request.ID == "R101" {
+			want = reservation.Cancelled
+		}
+		if request.Status != want || len(request.Shortages) != 0 {
+			t.Fatalf("unexpected request: %+v", request)
+		}
+	}
+	if result.FreeStock["ONT"] != 1 || result.FreeStock["CORD"] != 0 || result.FreeStock["ADAPTER"] != 0 {
+		t.Fatalf("unexpected free stock: %+v", result.FreeStock)
+	}
+}
+
+func call(handler http.Handler, method, path string, body []byte) *httptest.ResponseRecorder {
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(method, "/api/inventory"+path, bytes.NewReader(body)))
+	return response
+}
+
+func expectCode(t *testing.T, response *httptest.ResponseRecorder, code int) {
+	t.Helper()
+	if response.Code != code {
+		t.Fatalf("expected %d, received %d: %s", code, response.Code, response.Body)
+	}
+}

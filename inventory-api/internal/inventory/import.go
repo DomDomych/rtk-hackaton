@@ -6,7 +6,7 @@ const maxStockQuantity = 1_000_000_000
 
 func (s *Service) MultiImport(input Dataset) (StateView, error) {
 	var view StateView
-	_, err := s.store.Write(func(tx *Tx) error {
+	_, err := s.write(func(tx *Tx) error {
 		if len(tx.InTransitShipments()) > 0 {
 			return newError(CodeShipmentsInTransit, "Нельзя заменить набор, пока есть грузы в пути")
 		}
@@ -15,6 +15,7 @@ func (s *Service) MultiImport(input Dataset) (StateView, error) {
 			return err
 		}
 		tx.ReplaceDataset(dataset)
+		tx.allocate()
 		view = tx.StateView()
 		return nil
 	})

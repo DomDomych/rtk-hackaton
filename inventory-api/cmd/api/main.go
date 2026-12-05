@@ -1,30 +1,94 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
+	"google.golang.org/grpc"
+	inventoryv1 "rtk-hackaton/contracts/inventory/v1"
+	"rtk-hackaton/inventory-api/internal/grpcapi"
 	"rtk-hackaton/inventory-api/internal/httpapi"
 	"rtk-hackaton/inventory-api/internal/inventory"
+	"rtk-hackaton/inventory-api/internal/postgres"
 )
 
 func main() {
-	address := os.Getenv("HTTP_ADDR")
-	if address == "" {
-		address = ":8080"
+	if err := run(); err != nil {
+		log.Fatal(err)
 	}
+}
 
-	service := inventory.NewService(inventory.NewStore())
-	server := &http.Server{
-		Addr:              address,
-		Handler:           httpapi.NewHandler(service),
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      20 * time.Second,
-		IdleTimeout:       60 * time.Second,
+func run() error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	startup, cancel := context.WithTimeout(ctx, 15*time.Second)
+	store, err := postgres.Open(startup, connectionString())
+	cancel()
+	if err != nil {
+		return err
 	}
-	log.Printf("inventory-api listening on %s", address)
-	log.Fatal(server.ListenAndServe())
+	defer store.Close()
+
+	service := inventory.NewService(inventory.NewPersistentStore(store))
+	grpcServer := grpc.NewServer()
+	inventoryv1.RegisterInventoryServiceServer(grpcServer, grpcapi.New(service))
+	listener, err := net.Listen("tcp", env("GRPC_ADDR", ":9090"))
+	if err != nil {
+		return err
+	}
+	defer listener.Close()
+
+	server := &http.Server{
+		Addr: env("HTTP_ADDR", ":8080"), Handler: httpapi.NewHandler(service, store.Ping),
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
+		WriteTimeout: 12 * time.Second, IdleTimeout: 60 * time.Second,
+	}
+	failures := make(chan error, 2)
+	go func() { failures <- grpcServer.Serve(listener) }()
+	go func() { failures <- server.ListenAndServe() }()
+	log.Printf("inventory-api: http=%s grpc=%s", server.Addr, listener.Addr())
+
+	select {
+	case err = <-failures:
+	case <-ctx.Done():
+	}
+	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	grpcServer.Stop()
+	if shutdownErr := server.Shutdown(shutdown); shutdownErr != nil {
+		return shutdownErr
+	}
+	if err != nil && !errors.Is(err, http.ErrServerClosed) && !errors.Is(err, grpc.ErrServerStopped) {
+		return fmt.Errorf("serve inventory: %w", err)
+	}
+	return nil
+}
+
+func connectionString() string {
+	if value := os.Getenv("DATABASE_URL"); value != "" {
+		return value
+	}
+	database := url.URL{
+		Scheme: "postgres",
+		User:   url.UserPassword(env("POSTGRES_USER", "rtk"), os.Getenv("POSTGRES_PASSWORD")),
+		Host:   net.JoinHostPort(env("POSTGRES_HOST", "postgres"), env("POSTGRES_PORT", "5432")),
+		Path:   "/" + env("POSTGRES_DB", "rtk"), RawQuery: "sslmode=disable",
+	}
+	return database.String()
+}
+
+func env(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
 }

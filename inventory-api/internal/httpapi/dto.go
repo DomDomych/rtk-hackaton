@@ -1,6 +1,10 @@
 package httpapi
 
 import (
+	"bytes"
+	"encoding/json"
+	"maps"
+	"slices"
 	"time"
 
 	"rtk-hackaton/inventory-api/internal/inventory"
@@ -122,10 +126,24 @@ type cancelRequest struct {
 }
 
 type multiImportRequest struct {
-	Warehouses []warehouseDTO `json:"warehouses"`
-	Stock      []stockDTO     `json:"stock"`
-	Requests   []requestDTO   `json:"requests"`
-	Routes     []routeDTO     `json:"routes"`
+	Warehouses []warehouseDTO  `json:"warehouses"`
+	Stock      []importStock   `json:"stock"`
+	Requests   []importRequest `json:"requests"`
+	Routes     []routeDTO      `json:"routes"`
+}
+
+type importStock struct {
+	WarehouseID string `json:"warehouseId"`
+	SKU         string `json:"sku"`
+	OnHand      *int64 `json:"onHand"`
+	Quantity    *int64 `json:"quantity"`
+}
+
+type importRequest struct {
+	ID          string          `json:"id"`
+	WarehouseID string          `json:"warehouseId"`
+	Priority    int32           `json:"priority"`
+	Items       json.RawMessage `json:"items"`
 }
 
 func toWarehouseDTO(warehouse inventory.Warehouse) warehouseDTO {
@@ -215,7 +233,7 @@ func toShipmentDTO(shipment inventory.Shipment) shipmentDTO {
 	}
 }
 
-func (request multiImportRequest) dataset() inventory.Dataset {
+func (request multiImportRequest) dataset() (inventory.Dataset, error) {
 	dataset := inventory.Dataset{
 		Warehouses: make([]inventory.Warehouse, 0, len(request.Warehouses)),
 		Stock:      make([]inventory.StockItem, 0, len(request.Stock)),
@@ -226,19 +244,30 @@ func (request multiImportRequest) dataset() inventory.Dataset {
 		dataset.Warehouses = append(dataset.Warehouses, inventory.Warehouse{ID: warehouse.ID, Name: warehouse.Name})
 	}
 	for _, item := range request.Stock {
+		if (item.OnHand == nil) == (item.Quantity == nil) {
+			return inventory.Dataset{}, &inventory.Error{Code: inventory.CodeValidationFailed, Message: "Для остатка укажите одно из полей onHand или quantity"}
+		}
+		quantity := item.OnHand
+		if quantity == nil {
+			quantity = item.Quantity
+		}
 		dataset.Stock = append(dataset.Stock, inventory.StockItem{
 			WarehouseID: item.WarehouseID,
 			SKU:         item.SKU,
-			OnHand:      item.OnHand,
+			OnHand:      *quantity,
 		})
 	}
 	for _, entry := range request.Requests {
+		items, err := importItems(entry.Items)
+		if err != nil {
+			return inventory.Dataset{}, err
+		}
 		dataset.Requests = append(dataset.Requests, inventory.Request{
 			ID:          entry.ID,
 			WarehouseID: entry.WarehouseID,
 			Priority:    entry.Priority,
 			Status:      inventory.StatusWaiting,
-			Items:       fromItemDTOs(entry.Items),
+			Items:       fromItemDTOs(items),
 		})
 	}
 	for _, route := range request.Routes {
@@ -249,5 +278,25 @@ func (request multiImportRequest) dataset() inventory.Dataset {
 			DurationMinutes:    route.DurationMinutes,
 		})
 	}
-	return dataset
+	return dataset, nil
+}
+
+func importItems(raw json.RawMessage) ([]itemDTO, error) {
+	var items []itemDTO
+	if bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{")) {
+		var amounts map[string]int64
+		if err := json.Unmarshal(raw, &amounts); err == nil {
+			for _, sku := range slices.Sorted(maps.Keys(amounts)) {
+				items = append(items, itemDTO{SKU: sku, Quantity: amounts[sku]})
+			}
+			return items, nil
+		}
+	} else {
+		decoder := json.NewDecoder(bytes.NewReader(raw))
+		decoder.DisallowUnknownFields()
+		if err := decoder.Decode(&items); err == nil {
+			return items, nil
+		}
+	}
+	return nil, &inventory.Error{Code: inventory.CodeValidationFailed, Message: "Некорректный список материалов в заявке"}
 }

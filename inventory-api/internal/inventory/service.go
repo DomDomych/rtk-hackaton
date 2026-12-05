@@ -1,6 +1,7 @@
 package inventory
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"strconv"
@@ -9,13 +10,28 @@ import (
 )
 
 type Service struct {
+	ctx   context.Context
 	store *Store
 	now   func() time.Time
 	newID func() string
 }
 
 func NewService(store *Store) *Service {
-	return &Service{store: store, now: time.Now, newID: randomID}
+	return &Service{ctx: context.Background(), store: store, now: time.Now, newID: randomID}
+}
+
+func (s *Service) WithContext(ctx context.Context) *Service {
+	scoped := *s
+	scoped.ctx = ctx
+	return &scoped
+}
+
+func (s *Service) read(fn func(*Tx) error) error {
+	return s.store.read(s.ctx, fn)
+}
+
+func (s *Service) write(fn func(*Tx) error) (string, error) {
+	return s.store.write(s.ctx, fn)
 }
 
 func randomID() string {
@@ -28,7 +44,7 @@ func randomID() string {
 
 func (s *Service) StateView() (StateView, error) {
 	var view StateView
-	err := s.store.Read(func(tx *Tx) error {
+	err := s.read(func(tx *Tx) error {
 		view = tx.StateView()
 		return nil
 	})
@@ -37,7 +53,7 @@ func (s *Service) StateView() (StateView, error) {
 
 func (s *Service) Warehouses() ([]Warehouse, error) {
 	var warehouses []Warehouse
-	err := s.store.Read(func(tx *Tx) error {
+	err := s.read(func(tx *Tx) error {
 		warehouses = tx.Warehouses()
 		return nil
 	})
@@ -46,7 +62,7 @@ func (s *Service) Warehouses() ([]Warehouse, error) {
 
 func (s *Service) CreateWarehouse(id, name, expectedVersion string) (Warehouse, string, error) {
 	var warehouse Warehouse
-	version, err := s.store.Write(func(tx *Tx) error {
+	version, err := s.write(func(tx *Tx) error {
 		if err := tx.checkVersion(expectedVersion); err != nil {
 			return err
 		}
@@ -69,7 +85,7 @@ func (s *Service) CreateWarehouse(id, name, expectedVersion string) (Warehouse, 
 
 func (s *Service) Routes() ([]Route, error) {
 	var routes []Route
-	err := s.store.Read(func(tx *Tx) error {
+	err := s.read(func(tx *Tx) error {
 		routes = tx.Routes()
 		return nil
 	})
@@ -77,7 +93,7 @@ func (s *Service) Routes() ([]Route, error) {
 }
 
 func (s *Service) PutRoute(route Route, expectedVersion string) (Route, string, error) {
-	version, err := s.store.Write(func(tx *Tx) error {
+	version, err := s.write(func(tx *Tx) error {
 		if err := tx.checkVersion(expectedVersion); err != nil {
 			return err
 		}
@@ -108,7 +124,7 @@ func (s *Service) PutRoute(route Route, expectedVersion string) (Route, string, 
 
 func (s *Service) ReceiveStock(warehouseID string, items []ItemQuantity, expectedVersion string) (StateView, error) {
 	var view StateView
-	_, err := s.store.Write(func(tx *Tx) error {
+	_, err := s.write(func(tx *Tx) error {
 		if err := tx.checkVersion(expectedVersion); err != nil {
 			return err
 		}
@@ -122,6 +138,7 @@ func (s *Service) ReceiveStock(warehouseID string, items []ItemQuantity, expecte
 		for _, item := range items {
 			tx.AddOnHand(warehouseID, item.SKU, item.Quantity)
 		}
+		tx.allocate()
 		view = tx.StateView()
 		return nil
 	})
@@ -133,7 +150,7 @@ func (s *Service) Shipments(status, warehouseID string) ([]Shipment, error) {
 		return nil, validationError("status должен быть in_transit или received")
 	}
 	var shipments []Shipment
-	err := s.store.Read(func(tx *Tx) error {
+	err := s.read(func(tx *Tx) error {
 		shipments = tx.FilterShipments(status, warehouseID)
 		return nil
 	})
@@ -142,7 +159,7 @@ func (s *Service) Shipments(status, warehouseID string) ([]Shipment, error) {
 
 func (s *Service) ReceiveShipment(shipmentID string) (Shipment, string, error) {
 	var shipment Shipment
-	version, err := s.store.Write(func(tx *Tx) error {
+	version, err := s.write(func(tx *Tx) error {
 		current, ok := tx.Shipment(shipmentID)
 		if !ok {
 			return newError(CodeShipmentNotFound, "Перевозка не найдена")
@@ -170,6 +187,7 @@ func (s *Service) ReceiveShipment(shipmentID string) (Shipment, string, error) {
 			}
 		}
 		tx.SetShipmentStatus(current.ID, ShipmentReceived)
+		tx.allocate()
 		shipment, _ = tx.Shipment(current.ID)
 		return nil
 	})
@@ -178,7 +196,7 @@ func (s *Service) ReceiveShipment(shipmentID string) (Shipment, string, error) {
 
 func (s *Service) CancelRequest(requestID, expectedVersion string) (StateView, error) {
 	var view StateView
-	_, err := s.store.Write(func(tx *Tx) error {
+	_, err := s.write(func(tx *Tx) error {
 		request, ok := tx.Request(requestID)
 		if !ok {
 			return newError(CodeRequestNotFound, "Заявка не найдена")
@@ -197,6 +215,7 @@ func (s *Service) CancelRequest(requestID, expectedVersion string) (StateView, e
 		tx.BumpVersion()
 		tx.ReleaseHolds(request.ID)
 		tx.SetRequestStatus(request.ID, StatusCancelled)
+		tx.allocate()
 		view = tx.StateView()
 		return nil
 	})
@@ -205,7 +224,7 @@ func (s *Service) CancelRequest(requestID, expectedVersion string) (StateView, e
 
 func (s *Service) Snapshot(datasetID, requestID string) (Snapshot, error) {
 	var snapshot Snapshot
-	err := s.store.Read(func(tx *Tx) error {
+	err := s.read(func(tx *Tx) error {
 		if datasetID != tx.DatasetID() {
 			return newError(CodeStalePlan, "Набор данных устарел")
 		}

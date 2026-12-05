@@ -18,7 +18,7 @@ type preparedTransfer struct {
 func (s *Service) Dispatch(plan DispatchPlan) (DispatchResult, error) {
 	var result DispatchResult
 	now := s.now().UTC()
-	version, err := s.store.Write(func(tx *Tx) error {
+	version, err := s.write(func(tx *Tx) error {
 		if err := validateIdentifier("planId", plan.PlanID); err != nil {
 			return err
 		}
@@ -64,7 +64,7 @@ func (s *Service) Dispatch(plan DispatchPlan) (DispatchResult, error) {
 
 func (s *Service) DispatchByPlanID(planID string) (DispatchResult, error) {
 	var result DispatchResult
-	err := s.store.Read(func(tx *Tx) error {
+	err := s.read(func(tx *Tx) error {
 		ids, ok := tx.PlanShipmentIDs(planID)
 		if !ok {
 			return newError(CodeNotFound, "План не отправлен")

@@ -1,0 +1,73 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"rtk-hackaton/inventory-api/internal/inventory"
+	"rtk-hackaton/inventory-api/migrations"
+)
+
+const stateQuery = "SELECT version, COALESCE(dataset_id, ''), dataset FROM inventory_state WHERE singleton"
+
+type Store struct {
+	pool *pgxpool.Pool
+}
+
+func Open(ctx context.Context, connectionString string) (*Store, error) {
+	config, err := pgxpool.ParseConfig(connectionString)
+	if err != nil {
+		return nil, errors.New("invalid PostgreSQL connection configuration")
+	}
+	config.MaxConns = 8
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		return nil, err
+	}
+	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(1875417621)"); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, migrations.Initial)
+		return err
+	}); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("initialize inventory schema: %w", err)
+	}
+	return &Store{pool: pool}, nil
+}
+
+func (s *Store) Close() { s.pool.Close() }
+
+func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
+
+func (s *Store) Load(ctx context.Context) (inventory.StoredState, error) {
+	return readState(s.pool.QueryRow(ctx, stateQuery))
+}
+
+func (s *Store) Mutate(ctx context.Context, change func(inventory.StoredState) (inventory.StoredState, error)) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		current, err := readState(tx.QueryRow(ctx, stateQuery+" FOR UPDATE"))
+		if err != nil {
+			return err
+		}
+		next, err := change(current)
+		if err != nil || current.Version == next.Version {
+			return err
+		}
+		_, err = tx.Exec(ctx, `
+			UPDATE inventory_state SET version = $1, dataset_id = $2, dataset = $3::jsonb
+			WHERE singleton
+		`, next.Version, next.DatasetID, next.Data)
+		return err
+	})
+}
+
+func readState(row pgx.Row) (inventory.StoredState, error) {
+	var state inventory.StoredState
+	err := row.Scan(&state.Version, &state.DatasetID, &state.Data)
+	return state, err
+}
