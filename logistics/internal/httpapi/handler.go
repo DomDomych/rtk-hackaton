@@ -15,7 +15,7 @@ import (
 
 type Backend interface {
 	Submit(context.Context, string, string, string) (jobs.State, error)
-	Dispatch(context.Context, string, string) (jobs.DispatchResult, error)
+	Dispatch(context.Context, string, string, string) (jobs.DispatchResult, error)
 }
 
 type JobReader interface {
@@ -118,7 +118,7 @@ func (h handler) dispatch(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, jobs.ErrInvalid)
 		return
 	}
-	result, err := h.service.Dispatch(r.Context(), r.PathValue("planId"), r.Header.Get("X-Request-ID"))
+	result, err := h.service.Dispatch(r.Context(), r.PathValue("planId"), r.URL.Query().Get("requestId"), r.Header.Get("X-Request-ID"))
 	if err != nil {
 		writeError(w, r, err)
 		return

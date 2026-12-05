@@ -32,17 +32,18 @@ type Problem struct {
 func (p Problem) Error() string { return p.Code }
 
 var (
-	ErrQueueFull         = Problem{429, Failure{"QUEUE_FULL", "Очередь расчётов заполнена"}}
-	ErrUnavailable       = Problem{503, Failure{"DEPENDENCY_UNAVAILABLE", "Зависимость логистики недоступна"}}
-	ErrJobNotFound       = Problem{404, Failure{"JOB_NOT_FOUND", "Задача не найдена"}}
-	ErrExpired           = Problem{410, Failure{"PLAN_EXPIRED", "Предпросмотр недоступен или истёк"}}
-	ErrInvalid           = Problem{400, Failure{"INVALID_INPUT", "Некорректные данные запроса"}}
-	ErrStale             = Problem{409, Failure{"STALE_PLAN", "План устарел"}}
-	ErrInventoryNotFound = Problem{404, Failure{"INVENTORY_NOT_FOUND", "Набор данных или заявка не найдены"}}
-	ErrNotWaiting        = Problem{409, Failure{"REQUEST_NOT_WAITING", "Заявка больше не ожидает материалы"}}
-	ErrDispatchNotFound  = errors.New("dispatch not found")
-	ErrBusy              = errors.New("job already processing")
-	ErrLeaseLost         = errors.New("job lease lost")
+	ErrQueueFull           = Problem{429, Failure{"QUEUE_FULL", "Очередь расчётов заполнена"}}
+	ErrUnavailable         = Problem{503, Failure{"DEPENDENCY_UNAVAILABLE", "Зависимость логистики недоступна"}}
+	ErrJobNotFound         = Problem{404, Failure{"JOB_NOT_FOUND", "Задача не найдена"}}
+	ErrExpired             = Problem{410, Failure{"PLAN_EXPIRED", "Предпросмотр недоступен или истёк"}}
+	ErrInvalid             = Problem{400, Failure{"INVALID_INPUT", "Некорректные данные запроса"}}
+	ErrPlanRequestMismatch = Problem{409, Failure{"PLAN_REQUEST_MISMATCH", "План относится к другой заявке"}}
+	ErrStale               = Problem{409, Failure{"STALE_PLAN", "План устарел"}}
+	ErrInventoryNotFound   = Problem{404, Failure{"INVENTORY_NOT_FOUND", "Набор данных или заявка не найдены"}}
+	ErrNotWaiting          = Problem{409, Failure{"REQUEST_NOT_WAITING", "Заявка больше не ожидает материалы"}}
+	ErrDispatchNotFound    = errors.New("dispatch not found")
+	ErrBusy                = errors.New("job already processing")
+	ErrLeaseLost           = errors.New("job lease lost")
 )
 
 type Event struct {
@@ -148,12 +149,15 @@ func (s Service) Submit(ctx context.Context, datasetID, requestID, traceID strin
 	return state, nil
 }
 
-func (s Service) Dispatch(ctx context.Context, id, traceID string) (DispatchResult, error) {
-	if !ValidID(id) {
+func (s Service) Dispatch(ctx context.Context, id, requestID, traceID string) (DispatchResult, error) {
+	if !ValidID(id) || (requestID != "" && !ValidID(requestID)) {
 		return DispatchResult{}, ErrInvalid
 	}
 	plan, err := s.Store.Plan(ctx, id)
 	if err == nil && time.Now().Before(plan.ExpiresAt) {
+		if requestID != "" && plan.RequestID != requestID {
+			return DispatchResult{}, ErrPlanRequestMismatch
+		}
 		return s.Inventory.Dispatch(ctx, plan, traceID)
 	}
 	result, lookupErr := s.Inventory.FindDispatch(ctx, id, traceID)
@@ -162,6 +166,13 @@ func (s Service) Dispatch(ctx context.Context, id, traceID string) (DispatchResu
 			return DispatchResult{}, err
 		}
 		return DispatchResult{}, ErrExpired
+	}
+	if lookupErr == nil && requestID != "" {
+		for _, shipment := range result.Shipments {
+			if shipment.RequestID != requestID {
+				return DispatchResult{}, ErrPlanRequestMismatch
+			}
+		}
 	}
 	return result, lookupErr
 }

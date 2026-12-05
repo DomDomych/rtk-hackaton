@@ -117,7 +117,7 @@ func prepare(snapshot Snapshot) (map[string]map[string]int64, map[string][]Route
 	seen := make(map[string]bool)
 	var target Request
 	for _, request := range snapshot.Requests {
-		if seen[request.ID] || request.ID == "" || stock[request.Warehouse] == nil || request.Priority < 1 || request.Priority > 3 || len(request.Items) == 0 {
+		if seen[request.ID] || request.ID == "" || stock[request.Warehouse] == nil || request.Priority < 1 || len(request.Items) == 0 {
 			return nil, nil, Request{}, ErrSnapshot
 		}
 		seen[request.ID] = true
@@ -294,10 +294,7 @@ func simulate(stock map[string]map[string]int64, requests []Request, target Requ
 	}
 	projected := []string{target.ID}
 	for _, id := range slices.Sorted(maps.Keys(waiting)) {
-		dataset, err := reservation.New(remaining[id], waiting[id])
-		if err != nil {
-			return nil, ErrSnapshot
-		}
+		dataset := reservation.Allocate(remaining[id], waiting[id])
 		for _, request := range dataset.Requests {
 			if request.Status == reservation.Reserved {
 				projected = append(projected, request.ID)

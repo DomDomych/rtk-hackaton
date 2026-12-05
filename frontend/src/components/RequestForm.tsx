@@ -58,7 +58,7 @@ export function RequestForm({ state, onClose, create }: {
           <Select options={warehouseOptions} />
         </Form.Item></Col>
         <Col xs={24} sm={10}><Form.Item name="priority" label="Приоритет" rules={[{ required: true, message: 'Укажите приоритет' }]}>
-          <InputNumber min={1} max={100} precision={0} style={{ width: '100%' }} />
+          <Select options={[1, 2, 3].map(value => ({ value, label: String(value) }))} />
         </Form.Item></Col>
       </Row>
       <strong>Материалы</strong>

@@ -55,12 +55,12 @@ describe('inventory HTTP adapter', () => {
     await api.saveRoute({ fromWarehouseId: 'A', toWarehouseId: 'B', costPerUnitKopecks: 100, durationMinutes: 5 }, '7');
     await api.createJob('R1', 'data-1');
     await api.getJob('J1');
-    await api.dispatchPlan('P1');
+    await api.dispatchPlan('P1', 'R/1');
     await api.getShipments();
     await api.receiveShipment('S1');
     expect(fetchMock.mock.calls.map(call => call[0])).toEqual([
       '/api/inventory/multi/import', '/api/inventory/warehouses/A%2F1/stock-receipts', '/api/inventory/routes/A/B',
-      '/api/logistics/jobs', '/api/logistics/jobs/J1', '/api/logistics/plans/P1/dispatch',
+      '/api/logistics/jobs', '/api/logistics/jobs/J1', '/api/logistics/plans/P1/dispatch?requestId=R%2F1',
       '/api/inventory/shipments', '/api/inventory/shipments/S1/receive',
     ]);
     expect(fetchMock.mock.calls[1][1].body).toBe('{"items":[{"sku":"ONT","quantity":2}],"expectedVersion":"7"}');

@@ -24,7 +24,7 @@ async function call(path: string, init?: RequestInit): Promise<Response> {
     const body = await response.json().catch(() => null) as { error?: { code?: string; message?: string; requestId?: string } } | null;
     const messages: Record<string, string> = {
       VALIDATION_FAILED: 'Проверьте введённые данные', INVALID_REQUEST: 'Некорректный запрос', INVALID_INPUT: 'Некорректный запрос',
-      STALE_VERSION: 'Данные изменились. Обновите страницу и повторите действие', STALE_PLAN: 'План устарел. Рассчитайте его заново',
+      STALE_VERSION: 'Данные изменились. Обновите страницу и повторите действие', STALE_PLAN: 'План устарел. Рассчитайте его заново', PLAN_REQUEST_MISMATCH: 'План относится к другой заявке',
       REQUEST_NOT_FOUND: 'Заявка не найдена', WAREHOUSE_NOT_FOUND: 'Склад не найден', REQUEST_NOT_CANCELLABLE: 'Заявку нельзя отменить в текущем статусе',
       SHIPMENTS_IN_TRANSIT: 'Сначала примите грузы в пути', PLAN_EXPIRED: 'Срок действия плана истёк',
       PAYLOAD_TOO_LARGE: 'Файл слишком большой', BODY_TOO_LARGE: 'Запрос слишком большой', METHOD_NOT_ALLOWED: 'Действие не поддерживается',
@@ -35,7 +35,7 @@ async function call(path: string, init?: RequestInit): Promise<Response> {
       DEPENDENCY_UNAVAILABLE: 'Сервис временно недоступен', UPSTREAM_UNAVAILABLE: 'Сервис временно недоступен', GATEWAY_UNAVAILABLE: 'Сервис временно недоступен',
     };
     const code = body?.error?.code || 'HTTP_ERROR';
-    const error = new Error(messages[code] || (response.status >= 500 ? 'Ошибка сервера. Повторите позже' : 'Не удалось выполнить действие')) as ApiError;
+    const error = new Error((code === 'VALIDATION_FAILED' && path === `${inventory}/import` && body?.error?.message) || messages[code] || (response.status >= 500 ? 'Ошибка сервера. Повторите позже' : 'Не удалось выполнить действие')) as ApiError;
     error.status = response.status;
     error.code = code;
     error.requestId = body?.error?.requestId;
@@ -89,7 +89,7 @@ export class HttpApi implements DispatcherApi {
   async receiveShipment(shipmentId: string) { await call(`${inventory}/shipments/${id(shipmentId)}/receive`, { method: 'POST' }); }
   async createJob(requestId: string, datasetId: string) { return (await (await call(`${logistics}/jobs`, json({ requestId, datasetId }))).json()) as PlanningJob; }
   async getJob(jobId: string) { return (await (await call(`${logistics}/jobs/${id(jobId)}`)).json()) as PlanningJob; }
-  async dispatchPlan(planId: string) { await call(`${logistics}/plans/${id(planId)}/dispatch`, { method: 'POST' }); }
+  async dispatchPlan(planId: string, requestId: string) { await call(`${logistics}/plans/${id(planId)}/dispatch?requestId=${id(requestId)}`, { method: 'POST' }); }
 }
 
 export const api: DispatcherApi = new HttpApi();

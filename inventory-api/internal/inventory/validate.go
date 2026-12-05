@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"rtk-hackaton/reservation"
 )
 
 const (
@@ -16,7 +18,6 @@ const (
 	maxCostPerUnit      = 1_000_000_000
 	maxDurationMinutes  = 525_600
 	maxPathLength       = 32
-	maxPriority         = 100
 )
 
 func validationError(message string) *Error {
@@ -93,8 +94,8 @@ func validateRouteValues(cost, duration int64) error {
 }
 
 func validatePriority(priority int32) error {
-	if priority < 1 || priority > maxPriority {
-		return validationErrorf("priority должен быть от 1 до %d", maxPriority)
+	if priority < 1 || priority > reservation.MaxPriority {
+		return validationErrorf("priority должен быть от 1 до %d", reservation.MaxPriority)
 	}
 	return nil
 }

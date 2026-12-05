@@ -48,7 +48,7 @@ func TestCatalogRoutesAndAppendImport(t *testing.T) {
 	if errorCode(t, remove) != inventory.CodeMaterialInUse {
 		t.Fatalf("удаление используемого материала: %s", remove.Body.String())
 	}
-	add := fmt.Sprintf(`{"warehouses":[{"id":"alias","name":"ОСНОВНОЙ"},{"id":"B","name":"Запасной"}],"stock":[{"warehouseId":"alias","sku":%q,"onHand":999},{"warehouseId":"B","sku":"патч-корд","onHand":5}],"requests":[{"id":"R1","warehouseId":"alias","priority":99,"items":{%q:99}},{"id":"R2","warehouseId":"B","priority":2,"items":{"ПАТЧ-КОРД":1}}]}`, sku, sku)
+	add := fmt.Sprintf(`{"warehouses":[{"id":"alias","name":"ОСНОВНОЙ"},{"id":"B","name":"Запасной"}],"stock":[{"warehouseId":"alias","sku":%q,"onHand":999},{"warehouseId":"B","sku":"патч-корд","onHand":5}],"requests":[{"id":"R1","warehouseId":"alias","priority":3,"items":{%q:99}},{"id":"R2","warehouseId":"B","priority":2,"items":{"ПАТЧ-КОРД":1}}]}`, sku, sku)
 	imported := call(handler, http.MethodPost, "/multi/import", []byte(add))
 	expectCode(t, imported, http.StatusOK)
 	merged := decode[stateViewDTO](t, imported)

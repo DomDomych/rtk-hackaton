@@ -53,6 +53,10 @@ func (tx *Tx) mergeDataset(dataset Dataset) (StateView, error) {
 		if mapped := materialIDs[sku]; mapped != "" {
 			return mapped
 		}
+		if dataset.Mode == ModeSingle {
+			tx.seedMaterial(sku)
+			return sku
+		}
 		return tx.importMaterial(sku)
 	}
 	for _, item := range dataset.Stock {

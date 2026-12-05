@@ -35,6 +35,8 @@ export function RequestsPage({ api, state, setState, loading, setLoading, reload
   const warehouseNames = new Map(state?.warehouses.map(({ id, name }) => [id, name]));
   const warehouseName = (id: string) => warehouseNames.get(id) ?? id;
   const source = state?.requests ?? [];
+  const officialWarehouse = state?.warehouses.some(warehouse => warehouse.id === 'default');
+  const resultURL = officialWarehouse ? '/api/inventory/export?warehouseId=default' : '/api/inventory/export';
   const selected = source.find(request => request.id === selectedId);
   const count = (value: RequestStatus) => source.filter(request => request.status === value).length;
   const requests = source.filter(request =>
@@ -134,7 +136,10 @@ export function RequestsPage({ api, state, setState, loading, setLoading, reload
       </Row>
       <div className="requests-workspace">
         <Card className="data-card" title="Список заявок" size="small"
-          extra={<Button type="link" href="/api/inventory/requests/export" download="requests.json" icon={<DownloadOutlined />}>Выгрузить заявки</Button>}>
+          extra={<Space wrap>
+            <Button type="link" href="/api/inventory/requests/export" download>Выгрузить заявки</Button>
+            <Button type="primary" href={resultURL} download icon={<DownloadOutlined />}>Выгрузить результат</Button>
+          </Space>}>
           <div className="filter-bar">
             <Input placeholder="Номер заявки" aria-label="Номер заявки" allowClear value={query} onChange={event => setQuery(event.target.value)} />
             <Select aria-label="Статус" placeholder="Все статусы" allowClear value={status} onChange={setStatus}
@@ -155,7 +160,7 @@ export function RequestsPage({ api, state, setState, loading, setLoading, reload
         <StockOverview state={state} names={names} />
       </div>
     </>}
-    <RequestDetail request={selected} state={state} api={api} onClose={() => setSelectedId(null)} setState={setState} reload={reload} />
+    <RequestDetail key={JSON.stringify([state?.datasetId, selected?.id])} request={selected} state={state} api={api} onClose={() => setSelectedId(null)} setState={setState} reload={reload} />
     {createOpen && <RequestForm state={state} onClose={() => setCreateOpen(false)} create={createRequest} />}
   </div>;
 }

@@ -61,7 +61,7 @@
 | `GET /requests/export` | — | `200` скачиваемый JSON с заявками, складами и реестром материалов |
 | `POST /requests/{requestId}/cancel` | `{expectedVersion}` для ожидающей, резервной или заявки в пути | `200 StateView` со снятыми резервами или удержаниями |
 | `POST /requests/{requestId}/complete` | `{expectedVersion}` для резервной заявки | `200 StateView` со списанными материалами и конечным статусом |
-| `GET /export` | — | `200` скачиваемый UTF-8 JSON в формате организаторов |
+| `GET /export` | `warehouseId=default` в URL для односкладского результата в любом режиме | `200` скачиваемый UTF-8 JSON в формате организаторов |
 | `GET /warehouses` | — | `200 {warehouses}` |
 | `POST /warehouses` | `{name, expectedVersion}` | `201 {warehouse, version}` |
 | `POST /warehouses/{warehouseId}/stock-receipts` | `{items, expectedVersion}` | `200 StateView` после пополнения и распределения |
@@ -86,7 +86,7 @@
 |---|---|---|
 | `POST /jobs` | `{requestId, datasetId}` | `202 {jobId, status}` после подтверждения публикации в RabbitMQ |
 | `GET /jobs/{jobId}` | — | `200 {jobId, status, plans, shortages, error}`. Статусы `queued`, `running`, `completed`, `failed` |
-| `POST /plans/{planId}/dispatch` | Пустое тело. План извлекается на сервере | `200 {shipments, version}`. Истёкший или потерянный предпросмотр — `410 PLAN_EXPIRED`, устаревшие остатки или тарифы — `409 STALE_PLAN` |
+| `POST /plans/{planId}/dispatch` | Пустое тело. `requestId` в URL проверяет принадлежность плана заявке | `200 {shipments, version}`. Истёкший или потерянный предпросмотр — `410 PLAN_EXPIRED`, устаревшие остатки или тарифы — `409 STALE_PLAN` |
 
 `PlanView`: `planId, strategy, requestId, expiresAt, totalCostKopecks, readyInMinutes, transfers, localHolds, projectedReservedRequestIds`. `Transfer`: `fromWarehouseId, toWarehouseId, pathWarehouseIds, items, costKopecks, durationMinutes`.
 

@@ -34,5 +34,5 @@ export interface DispatcherApi {
   receiveShipment(id: string): Promise<void>;
   createJob(requestId: string, datasetId: string): Promise<PlanningJob>;
   getJob(jobId: string): Promise<PlanningJob>;
-  dispatchPlan(planId: string): Promise<void>;
+  dispatchPlan(planId: string, requestId: string): Promise<void>;
 }

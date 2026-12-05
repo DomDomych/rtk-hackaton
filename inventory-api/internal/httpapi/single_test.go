@@ -180,6 +180,11 @@ func checkDemo(t *testing.T, handler http.Handler) {
 
 	before := call(handler, "GET", "/export", nil)
 	expectCode(t, before, 200)
+	scoped := call(handler, "GET", "/export?warehouseId=default", nil)
+	expectCode(t, scoped, 200)
+	if !bytes.Equal(before.Body.Bytes(), scoped.Body.Bytes()) {
+		t.Fatal("warehouse export differs from the original output")
+	}
 	var result fileformat.Result
 	if err := json.Unmarshal(before.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
@@ -190,7 +195,11 @@ func checkDemo(t *testing.T, handler http.Handler) {
 		t.Fatalf("unexpected original result: %+v", result)
 	}
 
-	expectCode(t, call(handler, "POST", "/import", []byte(`{"stock":null,"requests":[]}`)), 422)
+	bad := call(handler, "POST", "/import", []byte(`{"stock":null,"requests":[]}`))
+	expectCode(t, bad, 422)
+	if !strings.Contains(bad.Body.String(), "поля stock и requests обязательны") {
+		t.Fatalf("missing import error details: %s", bad.Body.String())
+	}
 	if unchanged := call(handler, "GET", "/export", nil); !bytes.Equal(before.Body.Bytes(), unchanged.Body.Bytes()) {
 		t.Fatal("invalid import changed active state")
 	}

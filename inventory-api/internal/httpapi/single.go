@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 
 	"rtk-hackaton/inventory-api/internal/fileformat"
 	"rtk-hackaton/inventory-api/internal/inventory"
@@ -27,7 +28,13 @@ func handleImport(service *inventory.Service) http.HandlerFunc {
 		}
 		dataset, err := fileformat.Parse(raw)
 		if err != nil {
-			writeServiceError(w, r, &inventory.Error{Code: inventory.CodeValidationFailed, Message: err.Error()})
+			detail := []rune(err.Error())
+			if len(detail) > 250 {
+				detail = append(detail[:250], '…')
+			}
+			writeJSON(w, http.StatusUnprocessableEntity, errorResponse{Error: errorBody{
+				Code: inventory.CodeValidationFailed, Message: string(detail), RequestID: requestID(r),
+			}})
 			return
 		}
 		view, err := service.WithContext(r.Context()).ImportSingle(dataset)
@@ -67,16 +74,32 @@ func handleExport(service *inventory.Service) http.HandlerFunc {
 			writeJSON(w, http.StatusNotFound, errorResponse{Error: errorBody{Code: code, Message: "Сначала загрузите набор данных", RequestID: requestID(r)}})
 			return
 		}
+		warehouse := r.URL.Query().Get("warehouseId")
+		if warehouse != "" {
+			if warehouse != inventory.DefaultWarehouse {
+				writeServiceError(w, r, &inventory.Error{Code: inventory.CodeInvalidRequest})
+				return
+			}
+			if !slices.ContainsFunc(view.Warehouses, func(item inventory.Warehouse) bool { return item.ID == warehouse }) {
+				writeServiceError(w, r, &inventory.Error{Code: inventory.CodeWarehouseNotFound})
+				return
+			}
+		}
 		w.Header().Set("Content-Disposition", `attachment; filename="reservation-result.json"`)
-		if view.Mode != inventory.ModeSingle || len(view.Warehouses) != 1 || view.Warehouses[0].ID != inventory.DefaultWarehouse {
+		if warehouse == "" && (view.Mode != inventory.ModeSingle || len(view.Warehouses) != 1 || view.Warehouses[0].ID != inventory.DefaultWarehouse) {
 			writeJSON(w, http.StatusOK, toStateView(view))
 			return
 		}
 		result := fileformat.Result{FreeStock: make(map[string]int64), Requests: make([]fileformat.ResultRequest, 0, len(view.Requests))}
 		for _, position := range view.Stock {
-			result.FreeStock[position.SKU] = position.Free()
+			if position.WarehouseID == inventory.DefaultWarehouse {
+				result.FreeStock[position.SKU] = position.Free()
+			}
 		}
 		for _, request := range view.Requests {
+			if request.WarehouseID != inventory.DefaultWarehouse {
+				continue
+			}
 			shortages := make(map[string]int64, len(request.Shortages))
 			for _, item := range request.Shortages {
 				shortages[item.SKU] = item.Quantity

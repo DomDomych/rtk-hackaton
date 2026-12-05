@@ -86,15 +86,20 @@ func TestLogisticsRoundTrip(t *testing.T) {
 		t.Fatal("duplicate delivery recalculated the plan")
 	}
 	dispatchPath := "/api/logistics/plans/" + planID + "/dispatch"
+	call(t, handler, http.MethodPost, dispatchPath+"?requestId=R102", "", http.StatusConflict, nil)
+	if inventory.dispatched.Load() != nil {
+		t.Fatal("wrong request dispatched the plan")
+	}
 	var result jobs.DispatchResult
-	call(t, handler, http.MethodPost, dispatchPath, "", http.StatusOK, &result)
+	call(t, handler, http.MethodPost, dispatchPath+"?requestId=R101", "", http.StatusOK, &result)
 	if result.Version != "12" || len(result.Shipments) != 1 {
 		t.Fatalf("dispatch response: %+v", result)
 	}
 	if err = redisClient.Del(ctx, "logistics:plan:"+planID).Err(); err != nil {
 		t.Fatal(err)
 	}
-	call(t, handler, http.MethodPost, dispatchPath, "", http.StatusOK, &result)
+	call(t, handler, http.MethodPost, dispatchPath+"?requestId=R102", "", http.StatusConflict, nil)
+	call(t, handler, http.MethodPost, dispatchPath+"?requestId=R101", "", http.StatusOK, &result)
 	if result.Version != "12" || len(result.Shipments) != 1 {
 		t.Fatalf("dispatch retry: %+v", result)
 	}
@@ -209,5 +214,5 @@ func (s *inventoryServer) GetDispatchByPlanID(_ context.Context, r *inventoryv1.
 }
 
 func testDispatch(id string) *inventoryv1.DispatchResult {
-	return &inventoryv1.DispatchResult{Version: "12", Shipments: []*inventoryv1.Shipment{{Id: "shipment", PlanId: id, Status: "in_transit"}}}
+	return &inventoryv1.DispatchResult{Version: "12", Shipments: []*inventoryv1.Shipment{{Id: "shipment", PlanId: id, RequestId: "R101", Status: "in_transit"}}}
 }

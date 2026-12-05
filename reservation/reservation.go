@@ -12,6 +12,7 @@ const (
 	MaxRequests  = 500
 	MaxMaterials = 100
 	MaxItems     = 20
+	MaxPriority  = 3
 	Waiting      = "waiting"
 	Reserved     = "reserved"
 	Cancelled    = "cancelled"
@@ -55,9 +56,8 @@ func New(stock map[string]int64, requests []Request) (*Dataset, error) {
 	}
 
 	ids := make(map[string]struct{}, len(requests))
-	dataset := &Dataset{Stock: maps.Clone(stock), Free: maps.Clone(stock), Requests: make([]Entry, 0, len(requests))}
 	for _, request := range requests {
-		if !validKey(request.ID) || request.Priority < 1 || request.Priority > 3 || len(request.Items) == 0 || len(request.Items) > MaxItems {
+		if !validKey(request.ID) || request.Priority < 1 || request.Priority > MaxPriority || len(request.Items) == 0 || len(request.Items) > MaxItems {
 			return nil, fmt.Errorf("некорректная заявка %q: проверьте id, priority и items", request.ID)
 		}
 		if _, exists := ids[request.ID]; exists {
@@ -73,6 +73,13 @@ func New(stock map[string]int64, requests []Request) (*Dataset, error) {
 				return nil, errors.New("превышено допустимое число материалов")
 			}
 		}
+	}
+	return Allocate(stock, requests), nil
+}
+
+func Allocate(stock map[string]int64, requests []Request) *Dataset {
+	dataset := &Dataset{Stock: maps.Clone(stock), Free: maps.Clone(stock), Requests: make([]Entry, 0, len(requests))}
+	for _, request := range requests {
 		request.Items = maps.Clone(request.Items)
 		dataset.Requests = append(dataset.Requests, Entry{Request: request, Status: Waiting})
 	}
@@ -84,7 +91,7 @@ func New(stock map[string]int64, requests []Request) (*Dataset, error) {
 		return CompareRequestIDs(a.ID, b.ID)
 	})
 	dataset.allocate()
-	return dataset, nil
+	return dataset
 }
 
 func (d *Dataset) Cancel(id string) error {

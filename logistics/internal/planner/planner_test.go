@@ -41,6 +41,17 @@ func TestPlansForDemo(t *testing.T) {
 	}
 }
 
+func TestPlansWithLegacyPriority(t *testing.T) {
+	snapshot := demoSnapshot(t)
+	snapshot.Requests = append(snapshot.Requests, Request{
+		ID: "legacy", Warehouse: "A", Priority: 100, Items: []Item{{SKU: "CORD", Quantity: 10}},
+	})
+	plans, _, err := Calculate(snapshot)
+	if err != nil || len(plans) != 2 {
+		t.Fatalf("legacy priority blocked planning: %+v, %v", plans, err)
+	}
+}
+
 func TestResidualShortagesAndUnreachableDonor(t *testing.T) {
 	snapshot := demoSnapshot(t)
 	snapshot.Routes = slices.DeleteFunc(snapshot.Routes, func(route Route) bool { return route.From == "C" })
