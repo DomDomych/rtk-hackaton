@@ -29,4 +29,23 @@ describe('HTTP adapter', () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
     await expect(new HttpApi().getState()).rejects.toThrow('Нет соединения');
   });
+
+  it('использует отдельные HTTP endpoints расширения без локального расчёта', async () => {
+    const snapshot = { revision: 1, warehouses: [], waitingRequests: [], transportCosts: [] };
+    const plan = { revision: 1, transfers: [], totalCost: 0, potentiallyCoveredRequestIds: [], unresolvedRequestIds: [] };
+    const fetchMock = vi.fn()
+      .mockImplementationOnce(() => Promise.resolve(new Response(JSON.stringify(snapshot))))
+      .mockImplementationOnce(() => Promise.resolve(new Response(JSON.stringify(snapshot))))
+      .mockImplementationOnce(() => Promise.resolve(new Response(JSON.stringify(plan))))
+      .mockImplementationOnce(() => Promise.resolve(new Response(JSON.stringify(snapshot))));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = new HttpApi();
+    await api.getWarehouseState();
+    await api.transfer({ fromWarehouseId: 'B', toWarehouseId: 'A', sku: 'CORD', quantity: 2 });
+    await api.planLogistics();
+    await api.applyPlan(plan);
+    expect(fetchMock.mock.calls.map(call => call[0])).toEqual(['/api/warehouses/state', '/api/warehouses/transfer', '/api/logistics/plan', '/api/logistics/apply']);
+    expect(fetchMock.mock.calls[1][1].body).toContain('"quantity":2');
+    expect(fetchMock.mock.calls[3][1].body).toContain('"revision":1');
+  });
 });

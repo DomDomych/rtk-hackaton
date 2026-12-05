@@ -4,7 +4,7 @@ import type { DispatcherApi, LogisticsPlanDto, WarehouseStateDto } from '../type
 import { MaterialList } from '../components/MaterialList';
 
 const { Title, Text } = Typography;
-export function WarehousePage({ api }: { api: DispatcherApi }) {
+export function WarehousePage({ api, logisticsEnabled = true }: { api: DispatcherApi; logisticsEnabled?: boolean }) {
   const [state, setState] = useState<WarehouseStateDto | null>(null);
   const [plan, setPlan] = useState<LogisticsPlanDto | null>(null);
   const [warehouseId, setWarehouseId] = useState('A');
@@ -34,8 +34,8 @@ export function WarehousePage({ api }: { api: DispatcherApi }) {
     </Form></Card></Col></Row>
     <Row gutter={[18, 18]} className="section-row"><Col xs={24} lg={9}><Card title="Ожидающие заявки" extra={<Tag>{state?.waitingRequests.length || 0}</Tag>}>
       {state?.waitingRequests.length ? state.waitingRequests.map(r => <div className="waiting-card" key={r.id}><strong>{r.id}</strong> <Tag>Склад {r.warehouseId}</Tag><div className="muted small">Приоритет {r.priority} · требуется</div><MaterialList items={r.items} /><div className="muted small">Недостаёт</div><MaterialList items={r.shortages} deficit /></div>) : <Empty description="Ожидающих заявок нет" />}
-    </Card></Col><Col xs={24} lg={15}><Card title="Логистический план" extra={<Button onClick={() => { setBusy(true); api.planLogistics?.().then(setPlan).catch(e => setError((e as Error).message)).finally(() => setBusy(false)); }} loading={busy}>Рассчитать план</Button>}>
-      {plan ? <><div className="plan-summary"><span>Версия снимка: <strong>{plan.revision}</strong></span><span>Условная стоимость: <strong>{plan.totalCost}</strong></span></div><Table rowKey="key" size="small" pagination={false} dataSource={plan.transfers.map((transfer, index) => ({ ...transfer, key: index }))} columns={[{ title: 'Откуда → куда', render: (_, t) => `${t.fromWarehouseId} → ${t.toWarehouseId}` }, { title: 'Материал', dataIndex: 'sku' }, { title: 'Кол-во', dataIndex: 'quantity' }, { title: 'Цена / ед.', dataIndex: 'unitCost' }]} /><p className="footnote">Могут быть обеспечены: {plan.potentiallyCoveredRequestIds.join(', ') || 'нет'}. Не обеспечены: {plan.unresolvedRequestIds.join(', ') || 'нет'}.</p><Button type="primary" disabled={!plan.transfers.length || busy} onClick={() => void run(() => api.applyPlan!(plan), 'План применён целиком')}>Применить план</Button></> : <Empty description="Рассчитайте план для текущего снимка" />}
+    </Card></Col><Col xs={24} lg={15}><Card title="Логистический план" extra={<Button disabled={!logisticsEnabled} onClick={() => { setBusy(true); api.planLogistics?.().then(setPlan).catch(e => setError((e as Error).message)).finally(() => setBusy(false)); }} loading={busy}>Рассчитать план</Button>}>
+      {plan ? <><div className="plan-summary"><span>Версия снимка: <strong>{plan.revision}</strong></span><span>Условная стоимость: <strong>{plan.totalCost}</strong></span></div><Table rowKey="key" size="small" pagination={false} dataSource={plan.transfers.map((transfer, index) => ({ ...transfer, key: index }))} columns={[{ title: 'Откуда → куда', render: (_, t) => `${t.fromWarehouseId} → ${t.toWarehouseId}` }, { title: 'Материал', dataIndex: 'sku' }, { title: 'Кол-во', dataIndex: 'quantity' }, { title: 'Цена / ед.', dataIndex: 'unitCost' }]} /><p className="footnote">Могут быть обеспечены: {plan.potentiallyCoveredRequestIds.join(', ') || 'нет'}. Не обеспечены: {plan.unresolvedRequestIds.join(', ') || 'нет'}.</p><Button type="primary" disabled={!plan.transfers.length || busy} onClick={() => void run(() => api.applyPlan!(plan), 'План применён целиком')}>Применить план</Button></> : <Empty description={logisticsEnabled ? 'Рассчитайте план для текущего снимка' : 'Сервер не поддерживает расчёт плана'} />}
     </Card></Col></Row>
   </div>;
 }
