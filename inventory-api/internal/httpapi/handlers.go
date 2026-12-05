@@ -245,8 +245,7 @@ func handleExportRequests(service *inventory.Service) http.HandlerFunc {
 			return
 		}
 		response := toStateView(view)
-		w.Header().Set("Content-Disposition", `attachment; filename="requests.json"`)
-		writeJSON(w, http.StatusOK, struct {
+		writeJSONAttachment(w, "requests.json", struct {
 			DatasetID  string               `json:"datasetId"`
 			Version    string               `json:"version"`
 			Warehouses []warehouseDTO       `json:"warehouses"`

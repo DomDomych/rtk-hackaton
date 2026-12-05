@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -79,9 +81,8 @@ func handleExport(service *inventory.Service) http.HandlerFunc {
 				return
 			}
 		}
-		w.Header().Set("Content-Disposition", `attachment; filename="reservation-result.json"`)
 		if warehouse == "" && (view.Mode != inventory.ModeSingle || len(view.Warehouses) != 1 || view.Warehouses[0].ID != inventory.DefaultWarehouse) {
-			writeJSON(w, http.StatusOK, toStateView(view))
+			writeJSONAttachment(w, "reservation-result.json", toStateView(view))
 			return
 		}
 		result := fileformat.Result{FreeStock: make(map[string]int64), Requests: make([]fileformat.ResultRequest, 0, len(view.Requests))}
@@ -100,6 +101,14 @@ func handleExport(service *inventory.Service) http.HandlerFunc {
 			}
 			result.Requests = append(result.Requests, fileformat.ResultRequest{ID: request.ID, Status: string(request.Status), Shortages: shortages})
 		}
-		writeJSON(w, http.StatusOK, result)
+		writeJSONAttachment(w, "reservation-result.json", result)
 	}
+}
+
+func writeJSONAttachment(w http.ResponseWriter, filename string, value any) {
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
+	w.Header().Set("Content-Type", "application/json")
+	encoder := json.NewEncoder(w)
+	encoder.SetIndent("", "  ")
+	_ = encoder.Encode(value)
 }

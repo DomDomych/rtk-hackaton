@@ -191,6 +191,9 @@ func checkDemo(t *testing.T, handler http.Handler) {
 	}
 	before := call(handler, "GET", "/export", nil)
 	expectCode(t, before, 200)
+	if !strings.Contains(before.Body.String(), "\n    \"CORD\": 2") {
+		t.Fatalf("export lacks indentation: %s", before.Body)
+	}
 	scoped := call(handler, "GET", "/export?warehouseId=default", nil)
 	expectCode(t, scoped, 200)
 	if !bytes.Equal(before.Body.Bytes(), scoped.Body.Bytes()) {

@@ -403,7 +403,7 @@ func TestEditableRequestLifecycleOverHTTP(t *testing.T) {
 		t.Fatalf("ожидался резерв: %s", request.Body.String())
 	}
 	exported := doJSON(t, handler, http.MethodGet, "/api/inventory/requests/export", nil)
-	if exported.Code != http.StatusOK || !strings.Contains(exported.Body.String(), `"id":"R1"`) {
+	if exported.Code != http.StatusOK || !strings.Contains(exported.Body.String(), "\n      \"id\": \"R1\"") {
 		t.Fatalf("выгрузка заявок: %d %s", exported.Code, exported.Body.String())
 	}
 	cancelled := doJSON(t, handler, http.MethodPost, "/api/inventory/requests/R1/cancel", map[string]any{"expectedVersion": view.Version})
