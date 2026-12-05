@@ -10,6 +10,7 @@ import (
 
 	"rtk-hackaton/inventory-api/internal/fileformat"
 	"rtk-hackaton/inventory-api/internal/inventory"
+	"rtk-hackaton/reservation"
 )
 
 func handleImport(service *inventory.Service) http.HandlerFunc {
@@ -101,6 +102,9 @@ func handleExport(service *inventory.Service) http.HandlerFunc {
 			}
 			result.Requests = append(result.Requests, fileformat.ResultRequest{ID: request.ID, Status: string(request.Status), Shortages: shortages})
 		}
+		slices.SortFunc(result.Requests, func(a, b fileformat.ResultRequest) int {
+			return reservation.CompareRequestIDs(a.ID, b.ID)
+		})
 		writeJSONAttachment(w, "reservation-result.json", result)
 	}
 }

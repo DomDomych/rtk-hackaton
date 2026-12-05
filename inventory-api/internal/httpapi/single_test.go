@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -16,11 +17,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/types/known/timestamppb"
 	inventoryv1 "rtk-hackaton/contracts/inventory/v1"
-	"rtk-hackaton/inventory-api/internal/fileformat"
 	"rtk-hackaton/inventory-api/internal/grpcapi"
 	"rtk-hackaton/inventory-api/internal/inventory"
 	"rtk-hackaton/inventory-api/internal/postgres"
-	"rtk-hackaton/reservation"
 )
 
 func TestDemoScenario(t *testing.T) {
@@ -199,15 +198,7 @@ func checkDemo(t *testing.T, handler http.Handler) {
 	if !bytes.Equal(before.Body.Bytes(), scoped.Body.Bytes()) {
 		t.Fatal("warehouse export differs from the original output")
 	}
-	var result fileformat.Result
-	if err := json.Unmarshal(before.Body.Bytes(), &result); err != nil {
-		t.Fatal(err)
-	}
-	if result.FreeStock["ONT"] != 2 || result.FreeStock["CORD"] != 2 || result.FreeStock["ADAPTER"] != 1 ||
-		result.Requests[2].ID != "R102" || result.Requests[2].Status != reservation.Waiting ||
-		result.Requests[2].Shortages["CORD"] != 2 || result.Requests[2].Shortages["ONT"] != 2 {
-		t.Fatalf("unexpected original result: %+v", result)
-	}
+	checkExpectedExport(t, before, "expected_before_cancel.json")
 
 	bad := call(handler, "POST", "/import", []byte(`{"stock":null,"requests":[]}`))
 	expectCode(t, bad, 422)
@@ -234,21 +225,21 @@ func checkDemo(t *testing.T, handler http.Handler) {
 	if !strings.HasPrefix(after.Header().Get("Content-Disposition"), "attachment;") {
 		t.Fatalf("export is not downloadable: %s", after.Header())
 	}
-	result = fileformat.Result{}
-	if err := json.Unmarshal(after.Body.Bytes(), &result); err != nil {
+	checkExpectedExport(t, after, "expected_after_cancel_R101.json")
+}
+
+func checkExpectedExport(t *testing.T, response *httptest.ResponseRecorder, filename string) {
+	t.Helper()
+	expected, err := os.ReadFile("testdata/" + filename)
+	if err != nil {
 		t.Fatal(err)
 	}
-	for _, request := range result.Requests {
-		want := reservation.Reserved
-		if request.ID == "R101" {
-			want = reservation.Cancelled
-		}
-		if request.Status != want || len(request.Shortages) != 0 {
-			t.Fatalf("unexpected request: %+v", request)
-		}
+	var want any
+	if err := json.Unmarshal(expected, &want); err != nil {
+		t.Fatal(err)
 	}
-	if result.FreeStock["ONT"] != 1 || result.FreeStock["CORD"] != 0 || result.FreeStock["ADAPTER"] != 0 {
-		t.Fatalf("unexpected free stock: %+v", result.FreeStock)
+	if got := decode[any](t, response); !reflect.DeepEqual(got, want) {
+		t.Fatalf("export differs from %s:\n%s", filename, response.Body)
 	}
 }
 

@@ -23,8 +23,8 @@ type request struct {
 }
 
 type Result struct {
-	FreeStock map[string]int64 `json:"freeStock"`
 	Requests  []ResultRequest  `json:"requests"`
+	FreeStock map[string]int64 `json:"free_stock"`
 }
 
 type ResultRequest struct {
