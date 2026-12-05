@@ -151,6 +151,18 @@ func (a App) Handler() http.Handler {
 		}
 		respond(w, 200, job)
 	})
+	mux.HandleFunc("GET /api/assistant/drafts/{id}/history", func(w http.ResponseWriter, r *http.Request) {
+		entries, err := a.Store.History(r.Context(), owner(w, r), r.PathValue("id"))
+		if err != nil {
+			respond(w, 503, map[string]string{"error": "История временно недоступна"})
+			return
+		}
+		if len(entries) == 0 {
+			respond(w, 404, map[string]string{"error": "История не найдена"})
+			return
+		}
+		respond(w, 200, entries)
+	})
 	mux.HandleFunc("POST /api/assistant/messages", a.enqueue)
 	mux.HandleFunc("POST /api/assistant/jobs/{id}/confirm", a.enqueue)
 	mux.HandleFunc("POST /api/assistant/jobs/{id}/continue", a.enqueue)

@@ -38,6 +38,12 @@ func (s *Service) CreateRequestWithMaterials(request Request, fresh []NewRequest
 			if err != nil {
 				return err
 			}
+			if item.InitialStock != nil {
+				if *item.InitialStock <= 0 || *item.InitialStock > maxStockQuantity {
+					return validationError("Начальный остаток материала вне допустимого диапазона")
+				}
+				tx.SetStock(StockItem{WarehouseID: request.WarehouseID, SKU: material.SKU, OnHand: *item.InitialStock})
+			}
 			request.Items = append(request.Items, ItemQuantity{SKU: material.SKU, Quantity: item.Quantity})
 		}
 		if _, err := validateItems("items", request.Items); err != nil {

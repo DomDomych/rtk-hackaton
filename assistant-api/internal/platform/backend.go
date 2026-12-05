@@ -260,7 +260,11 @@ func (b Backend) Execute(ctx context.Context, a assistant.Action, d assistant.Dr
 			if item.SKU != "" {
 				existing = append(existing, map[string]any{"sku": item.SKU, "quantity": item.Quantity})
 			} else {
-				fresh = append(fresh, map[string]any{"name": item.Name, "quantity": item.Quantity})
+				newMaterial := map[string]any{"name": item.Name, "quantity": item.Quantity}
+				if item.InitialStock != nil {
+					newMaterial["initialStock"] = *item.InitialStock
+				}
+				fresh = append(fresh, newMaterial)
 			}
 		}
 		path += "/requests"

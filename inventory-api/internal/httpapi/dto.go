@@ -120,8 +120,9 @@ type createRequestBody struct {
 }
 
 type newItemDTO struct {
-	Name     string `json:"name"`
-	Quantity int64  `json:"quantity"`
+	InitialStock *int64 `json:"initialStock,omitempty"`
+	Name         string `json:"name"`
+	Quantity     int64  `json:"quantity"`
 }
 
 type shipmentDTO struct {

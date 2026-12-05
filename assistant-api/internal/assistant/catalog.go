@@ -88,11 +88,12 @@ type Option struct {
 }
 
 type Item struct {
-	SKU         string   `json:"sku"`
-	Name        string   `json:"name"`
-	Quantity    int64    `json:"quantity"`
-	Unresolved  string   `json:"unresolved,omitempty"`
-	Suggestions []string `json:"suggestions,omitempty"`
+	InitialStock *int64   `json:"initialStock,omitempty"`
+	SKU          string   `json:"sku"`
+	Name         string   `json:"name"`
+	Quantity     int64    `json:"quantity"`
+	Unresolved   string   `json:"unresolved,omitempty"`
+	Suggestions  []string `json:"suggestions,omitempty"`
 }
 
 type Draft struct {
@@ -136,6 +137,9 @@ func Validate(a Action, d Draft, file json.RawMessage) error {
 				return errors.New("Укажите хотя бы один материал")
 			}
 			for _, i := range d.Items {
+				if i.InitialStock != nil && (i.SKU != "" || i.Name == "" || *i.InitialStock <= 0 || *i.InitialStock > 1_000_000_000) {
+					return errors.New("Укажите допустимый начальный остаток нового материала")
+				}
 				if i.Unresolved != "" && i.SKU == "" && i.Name == "" {
 					return errors.New("Уточните материал «" + i.Unresolved + "»")
 				}

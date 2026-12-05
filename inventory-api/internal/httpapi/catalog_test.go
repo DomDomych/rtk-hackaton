@@ -135,3 +135,32 @@ func TestWarehouseStockAddsMaterialAtomically(t *testing.T) {
 		t.Fatalf("повтор добавления изменил остаток: %+v", final)
 	}
 }
+
+func TestCreateRequestWithMaterialAndInitialStock(t *testing.T) {
+	handler, _ := newTestHandler(t)
+	warehouse := doJSON(t, handler, http.MethodPost, "/api/inventory/warehouses",
+		map[string]string{"name": "Основной", "expectedVersion": "0"})
+	expectCode(t, warehouse, http.StatusCreated)
+	start := decode[warehouseResponse](t, warehouse)
+	request := map[string]any{
+		"id": "R32", "warehouseId": start.Warehouse.ID, "priority": 1, "expectedVersion": start.Version,
+		"newItems": []map[string]any{{"name": "OND", "quantity": 2, "initialStock": 0}},
+	}
+	expectCode(t, doJSON(t, handler, http.MethodPost, "/api/inventory/requests", request), http.StatusUnprocessableEntity)
+	unchanged := decode[stateViewDTO](t, call(handler, http.MethodGet, "/state", nil))
+	if len(unchanged.Materials) != 0 || len(unchanged.Stock) != 0 || len(unchanged.Requests) != 0 || unchanged.Version != start.Version {
+		t.Fatalf("invalid stock left partial inventory: %+v", unchanged)
+	}
+	request["newItems"] = []map[string]any{{"name": "OND", "quantity": 2, "initialStock": 5}}
+	created := doJSON(t, handler, http.MethodPost, "/api/inventory/requests", request)
+	expectCode(t, created, http.StatusCreated)
+	state := decode[stateViewDTO](t, created)
+	if len(state.Materials) != 1 || len(state.Stock) != 1 || len(state.Requests) != 1 {
+		t.Fatalf("expected material, stock and request: %+v", state)
+	}
+	stock, entry := state.Stock[0], state.Requests[0]
+	if stock.SKU != state.Materials[0].SKU || stock.WarehouseID != start.Warehouse.ID || stock.OnHand != 5 ||
+		stock.Reserved != 2 || stock.Free != 3 || entry.Status != "reserved" || entry.Items[0].SKU != stock.SKU {
+		t.Fatalf("unexpected reservation or stock: %+v", state)
+	}
+}

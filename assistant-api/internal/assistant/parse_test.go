@@ -63,3 +63,22 @@ func TestPastedRequestAndFollowUp(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestUnknownItemNameWithUnitsBeforeQuantity(t *testing.T) {
+	action, _ := Find("create_request")
+	now := time.Now()
+	original := Draft{Action: action.ID, Values: map[string]string{"id": "R32", "priority": "2"}}
+	state := Snapshot{}
+	followup := "мтыериал ONT, штуки 2"
+	update := Prefill(action, Input{Text: followup}, state, now)
+	result := ContinueDraft(original, update, followup)
+	if len(result.Items) != 1 || result.Items[0].Quantity != 2 || result.Items[0].Unresolved != "ONT" {
+		t.Fatalf("unexpected material draft: %#v", result.Items)
+	}
+	withRegistry := Snapshot{Materials: []Entry{{SKU: "ONT", Name: "Терминал"}}}
+	update = Prefill(action, Input{Text: "материал ONT, штуки 2"}, withRegistry, now)
+	result = ContinueDraft(result, update, "материал ONT, штуки 2")
+	if len(result.Items) != 1 || result.Items[0].Quantity != 2 || result.Items[0].SKU != "ONT" || result.Items[0].Unresolved != "" {
+		t.Fatalf("material did not resolve: %#v", result.Items)
+	}
+}

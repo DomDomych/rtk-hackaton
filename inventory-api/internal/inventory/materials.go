@@ -12,8 +12,9 @@ type Material struct {
 }
 
 type NewRequestItem struct {
-	Name     string
-	Quantity int64
+	Name         string
+	Quantity     int64
+	InitialStock *int64
 }
 
 func (tx *Tx) Materials() []Material {

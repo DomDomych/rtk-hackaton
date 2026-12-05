@@ -208,3 +208,10 @@ body { margin: 0; min-width: 320px; overflow-x: hidden; }
 .assistant-results .ant-form { max-width: 760px; }
 .assistant-results .ant-card-head-title { white-space: normal; overflow-wrap: anywhere; }
 .assistant-item { display: flex; }
+
+.assistant-position { border-block-end: 1px solid var(--border); margin-bottom: 12px; }
+.assistant-material-options { display: grid; gap: 6px; margin-bottom: 8px; }
+.assistant-item-actions { margin-top: 30px; }
+.assistant-history { margin-top: 12px; color: var(--secondary); }
+.assistant-history summary { cursor: pointer; color: var(--accent-ink); }
+.assistant-history li { white-space: pre-wrap; overflow-wrap: anywhere; padding-block: 4px; }

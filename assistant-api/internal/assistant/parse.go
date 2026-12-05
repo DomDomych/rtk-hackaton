@@ -130,9 +130,9 @@ var (
 	itemParts       = regexp.MustCompile(`(?i)[,.!;\n]+|[ \t]+и[ \t]+`)
 	amountBefore    = regexp.MustCompile(`(?i)(?:^|\s)([0-9]+)\s+([\p{L}][\p{L}\p{N}_-]*(?:[ \t]+[\p{L}][\p{L}\p{N}_-]*){0,3})$`)
 	amountAfter     = regexp.MustCompile(`(?i)([\p{L}][\p{L}\p{N}_-]*(?:[ \t]+[\p{L}][\p{L}\p{N}_-]*){0,4})\s+([0-9]+)(?:\s+(?:шт(?:ук[аи]?)?|единиц[аы]?))?$`)
-	materialPrefix  = regexp.MustCompile(`(?i)^.*(?:материал[аы]?|матреиал|позиция|замени[ть]? на|нужно)\s+`)
+	materialPrefix  = regexp.MustCompile(`(?i)^.*(?:материал[аы]?|матреиал|мтыериал|позиция|замени[ть]? на|нужно)\s+`)
 	priorityPattern = regexp.MustCompile(`(?i)приоритет[ :№-]+([123]|высок[\p{L}]*|средн[\p{L}]*|низк[\p{L}]*)(?:[\s,.!?:;]|$)`)
-	quantityPattern = regexp.MustCompile(`(?i)(?:остаток|количество|до|=)[ :№-]*([0-9]+)(?:\D|$)`)
+	quantityPattern = regexp.MustCompile(`(?i)(?:остаток|количество|штуки|штук|штука|шт\.?|до|=)[ :№-]*([0-9]+)(?:\D|$)`)
 	onlyQuantity    = regexp.MustCompile(`(?i)^\s*([0-9]+)\s*(?:шт(?:ук[аи]?)?|единиц[аы]?)?\s*[.!]?\s*$`)
 	explicitNumber  = regexp.MustCompile(`(?i)номер(?:ом)?[ :№-]*([A-Z][A-Z0-9_-]*[0-9][A-Z0-9_-]*)`)
 	routeCost       = regexp.MustCompile(`(?i)([0-9]+)\s*коп`)
@@ -263,6 +263,9 @@ func Prefill(a Action, input Input, state Snapshot, now time.Time) Draft {
 	draft := Draft{a.ID, state.Version, state.DatasetID, values, nil}
 	if a.ID == "create_request" || a.ID == "receive_stock" {
 		draft.Items = extractItems(text, state.Materials)
+		if len(draft.Items) == 1 && draft.Items[0].Quantity == 0 {
+			draft.Items[0].Quantity, _ = strconv.ParseInt(values["quantity"], 10, 64)
+		}
 	}
 	for key, val := range input.Values {
 		values[key] = strings.TrimSpace(val)
@@ -307,11 +310,21 @@ func extractItems(text string, materials []Entry) []Item {
 			name, quantity = match[1], match[2]
 		} else if match := amountBefore.FindStringSubmatch(clean); len(match) > 0 {
 			name, quantity = match[2], match[1]
+		} else if clean != part {
+			name = clean
 		} else {
 			continue
 		}
-		count, err := strconv.ParseInt(quantity, 10, 64)
-		if err != nil || count <= 0 {
+		var count int64
+		if quantity != "" {
+			n, err := strconv.ParseInt(quantity, 10, 64)
+			if err != nil || n <= 0 {
+				continue
+			}
+			count = n
+		}
+		name = strings.TrimSpace(name)
+		if name == "" {
 			continue
 		}
 		ids := mentioned(name, materials, aliases)
@@ -381,6 +394,12 @@ func ContinueDraft(base Draft, change Draft, text string) Draft {
 		if match := onlyQuantity.FindStringSubmatch(text); len(match) > 0 {
 			count, _ = strconv.ParseInt(match[1], 10, 64)
 		}
+		if len(updates) == 0 && len(items) == 1 && items[0].Unresolved != "" {
+			candidate := strings.TrimSpace(text)
+			if isSKU(candidate) && count == 0 {
+				updates = []Item{{Unresolved: candidate}}
+			}
+		}
 		if len(updates) == 0 && len(items) == 1 && count > 0 {
 			items[0].Quantity = count
 		}
@@ -388,7 +407,7 @@ func ContinueDraft(base Draft, change Draft, text string) Draft {
 			position := slices.IndexFunc(items, func(item Item) bool {
 				return updated.SKU != "" && item.SKU == updated.SKU
 			})
-			if position < 0 && len(updates) == 1 && updated.Unresolved == "" {
+			if position < 0 && len(updates) == 1 {
 				unknown := -1
 				for i, item := range items {
 					if item.Unresolved == "" {
@@ -411,6 +430,9 @@ func ContinueDraft(base Draft, change Draft, text string) Draft {
 			if position >= 0 {
 				if updated.Quantity <= 0 {
 					updated.Quantity = items[position].Quantity
+				}
+				if updated.Unresolved == items[position].Unresolved && len(updated.Suggestions) == 0 {
+					updated.Suggestions = items[position].Suggestions
 				}
 				items[position] = updated
 			} else {

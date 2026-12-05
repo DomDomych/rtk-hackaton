@@ -212,7 +212,7 @@ func handleCreateRequest(service *inventory.Service) http.HandlerFunc {
 		}
 		fresh := make([]inventory.NewRequestItem, 0, len(request.NewItems))
 		for _, item := range request.NewItems {
-			fresh = append(fresh, inventory.NewRequestItem{Name: item.Name, Quantity: item.Quantity})
+			fresh = append(fresh, inventory.NewRequestItem{Name: item.Name, Quantity: item.Quantity, InitialStock: item.InitialStock})
 		}
 		view, err := service.WithContext(r.Context()).CreateRequestWithMaterials(inventory.Request{
 			ID: request.ID, WarehouseID: request.WarehouseID, Priority: request.Priority, Items: fromItemDTOs(request.Items),

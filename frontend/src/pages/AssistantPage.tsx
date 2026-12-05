@@ -6,12 +6,12 @@ import { api } from '../api/http';
 
 type Field = { key: string; label: string; kind: string; required: boolean };
 type Action = { id: string; label: string; fields: Field[] | null; write: boolean };
-type Item = { sku?: string; name?: string; quantity: number; unresolved?: string; suggestions?: string[] };
+type Item = { sku?: string; name?: string; quantity: number; unresolved?: string; suggestions?: string[]; createAtWarehouse?: boolean; initialStock?: number };
 type Values = Record<string, string>;
 type InputBody = { text?: string; action?: string; values?: Values; items?: Item[]; attachment?: unknown };
 type Draft = { action: string; values: Values; items?: Item[] };
 type Result = { draft?: Draft; choices?: string[]; data?: Record<string, unknown>; download?: string; logisticsJobId?: string; message?: string };
-type Job = { id: string; kind: string; status: 'queued' | 'running' | 'done' | 'failed'; error?: string; result?: Result; text?: string; parent?: string };
+type Job = { id: string; kind: string; status: 'queued' | 'running' | 'done' | 'failed'; error?: string; result?: Result; text?: string; parent?: string; threadId: string; rootText?: string };
 
 const states: Record<string, string> = { queued: 'В очереди', running: 'В работе', done: 'Готово', failed: 'Ошибка' };
 const statusOptions = [
@@ -99,7 +99,7 @@ function DraftForm({ action, draft, state, submit }: {
   const [error, setError] = useState('');
   const [attachment, setAttachment] = useState<unknown>();
   const [filename, setFilename] = useState('');
-  const materialOptions = state?.materials.map(m => ({ value: m.sku, label: m.name })) ?? [];
+  const materialOptions = state?.materials.map(m => ({ value: m.sku, label: m.name === m.sku ? m.name : `${m.name} (${m.sku})` })) ?? [];
   const warehouses = state?.warehouses.map(w => ({ value: w.id, label: w.name })) ?? [];
   const requests = state?.requests.map(r => ({ value: r.id, label: r.id })) ?? [];
   const [shipments, setShipments] = useState<{ value: string; label: string }[]>([]);
@@ -123,7 +123,12 @@ function DraftForm({ action, draft, state, submit }: {
         if (item.unresolved && !item.sku?.trim() && !item.name?.trim()) {
           throw new Error(`Уточните материал «${item.unresolved}»`);
         }
-        return { sku: item.sku, name: item.name, quantity: item.quantity };
+        return {
+          sku: item.sku,
+          name: item.sku ? undefined : item.name?.trim(),
+          quantity: item.quantity,
+          initialStock: item.createAtWarehouse ? item.initialStock : undefined,
+        };
       });
       await submit({ values, items, attachment });
       setSent(true);
@@ -147,19 +152,75 @@ function DraftForm({ action, draft, state, submit }: {
         {rows.map(row => {
           const item = currentItems?.[row.name] ?? draft.items?.[row.name];
           const unresolved = item?.unresolved && !item.sku && !item.name ? item.unresolved : undefined;
-          const suggestions = draft.items?.find(position => position.unresolved === unresolved)?.suggestions ?? [];
-          return <Space key={row.key} className="assistant-item" wrap>
-          <Form.Item name={[row.name, 'unresolved']} hidden><Input /></Form.Item>
-          <Form.Item name={[row.name, 'sku']} label="Материал из реестра"
-            extra={unresolved && <span>Уточните «{unresolved}»{suggestions.length ? `. Возможный код: ${suggestions.join(', ')}` : ''}</span>}>
-            <Select showSearch allowClear optionFilterProp="label" options={materialOptions} style={{ width: 185 }} />
-          </Form.Item>
-          {action.id === 'create_request' && <Form.Item name={[row.name, 'name']} label="Или новый материал"><Input maxLength={128} /></Form.Item>}
-          <Form.Item name={[row.name, 'quantity']} label="Количество" rules={[{ required: true, message: 'Укажите количество' }]}>
-            <InputNumber min={1} max={1_000_000} precision={0} />
-          </Form.Item>
-          <Button size="small" onClick={() => remove(row.name)} disabled={rows.length === 1}>Убрать</Button>
-        </Space>})}
+          const suggestions = unresolved
+            ? draft.items?.find(position => position.unresolved === unresolved)?.suggestions ?? []
+            : [];
+          const allowNew = action.id === 'create_request';
+          const position: ['items', number] = ['items', row.name];
+          const setField = (field: keyof Item, value: unknown) => {
+            form.setFieldValue(position, { ...form.getFieldValue(position), [field]: value });
+          };
+          function chooseMaterial(sku?: string) {
+            setField('sku', sku);
+            if (sku) {
+              setField('name', undefined);
+              setField('createAtWarehouse', false);
+              setField('initialStock', undefined);
+            }
+          }
+          function createOnWarehouse() {
+            setField('sku', undefined);
+            setField('name', item?.name || unresolved);
+            setField('createAtWarehouse', true);
+          }
+          return <div key={row.key} className="assistant-position">
+            {unresolved && <div className="assistant-material-options">
+              <Typography.Text type="secondary">Материал «{unresolved}» отсутствует в реестре.</Typography.Text>
+              <Space wrap>
+                {suggestions.map(sku => <Button key={sku} size="small" onClick={() => chooseMaterial(sku)}>
+                  Выбрать {materialOptions.find(option => option.value === sku)?.label ?? sku}
+                </Button>)}
+                {allowNew && <Button size="small" onClick={createOnWarehouse}>Создать на складе</Button>}
+              </Space>
+            </div>}
+            <Space className="assistant-item" align="start" wrap>
+              <Form.Item name={[row.name, 'unresolved']} hidden><Input /></Form.Item>
+              <Form.Item name={[row.name, 'createAtWarehouse']} hidden valuePropName="checked"><Checkbox /></Form.Item>
+              {item?.createAtWarehouse
+                ? <Form.Item name={[row.name, 'name']} label="Новый материал на складе"
+                    rules={[{ required: true, whitespace: true, message: 'Укажите название' }]}>
+                    <Input maxLength={128} />
+                  </Form.Item>
+                : <>
+                  <Form.Item name={[row.name, 'sku']} label="Материал из реестра">
+                    <Select showSearch allowClear optionFilterProp="label" options={materialOptions}
+                      onChange={chooseMaterial} style={{ width: 185 }} />
+                  </Form.Item>
+                  {allowNew && <Form.Item name={[row.name, 'name']} label="Или новый материал"><Input maxLength={128} disabled={!!item?.sku} /></Form.Item>}
+                </>}
+              <Form.Item name={[row.name, 'quantity']} label="Нужно по заявке"
+                rules={[{ required: true, message: 'Укажите количество' }]}>
+                <InputNumber min={1} max={1_000_000} precision={0} />
+              </Form.Item>
+              {item?.createAtWarehouse && <Form.Item name={[row.name, 'initialStock']} label="Начальный остаток"
+                rules={[{ type: 'number', required: true, min: 1, max: 1_000_000_000, message: 'Укажите остаток от 1' }]}>
+                <InputNumber min={1} max={1_000_000_000} precision={0} />
+              </Form.Item>}
+              <Space className="assistant-item-actions" wrap>
+                {item?.createAtWarehouse
+                  ? <Button size="small" onClick={() => {
+                      setField('createAtWarehouse', false);
+                      setField('initialStock', undefined);
+                      setField('name', undefined);
+                    }}>Выбрать из реестра</Button>
+                  : allowNew && item?.name && !item.sku
+                    ? <Button size="small" onClick={createOnWarehouse}>Создать на складе</Button>
+                    : null}
+                <Button size="small" onClick={() => remove(row.name)} disabled={rows.length === 1}>Убрать</Button>
+              </Space>
+            </Space>
+          </div>;
+        })}
         <Button onClick={() => add({ quantity: 1 })}>Добавить позицию</Button>
       </>}</Form.List>;
       const options = field.kind === 'material' ? materialOptions : field.kind === 'warehouse' ? warehouses :
@@ -212,6 +273,36 @@ function DeliveryPlans({ id, prepare }: { id: string; prepare: (input: InputBody
   </Card>)}</Space>;
 }
 
+type HistoryEntry = { id: string; text?: string; kind: string; status: Job['status']; error?: string; created: string };
+
+function DraftHistory({ threadId, revision }: { threadId: string; revision: string }) {
+  const [open, setOpen] = useState(false);
+  const [entries, setEntries] = useState<HistoryEntry[]>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    setError('');
+    request<HistoryEntry[]>(`drafts/${threadId}/history`).then(history => {
+      if (active) setEntries(history);
+    }).catch(failure => {
+      if (active) setError((failure as Error).message);
+    });
+    return () => { active = false; };
+  }, [open, threadId, revision]);
+
+  return <details className="assistant-history" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>История черновика</summary>
+    {error ? <Alert type="error" message={error} /> : entries
+      ? <ol>{entries.map(entry => <li key={entry.id}>
+          <div>{entry.text || (entry.kind === 'execute' ? 'Подтверждение формы' : 'Выбор действия в меню')}</div>
+          <Typography.Text type="secondary">{new Date(entry.created).toLocaleString('ru-RU')} · {states[entry.status]}</Typography.Text>
+          {entry.error && <div><Typography.Text type="danger">{entry.error}</Typography.Text></div>}
+        </li>)}</ol>
+      : <Spin size="small" />}
+  </details>;
+}
+
 export function AssistantPage({ state, reload }: { state: StateDto | null; reload: () => Promise<void> }) {
   const [actions, setActions] = useState<Action[]>([]);
   const [jobs, setJobs] = useState<Job[]>([]);
@@ -262,7 +353,7 @@ export function AssistantPage({ state, reload }: { state: StateDto | null; reloa
   async function enqueue(input: InputBody, parent?: string, continuation = false) {
     const path = parent ? `jobs/${parent}/${continuation ? 'continue' : 'confirm'}` : 'messages';
     const job = await request<Job>(path, input);
-    setJobs(current => [{ ...job, text: input.text }, ...current.filter(item => item.id !== job.id)].slice(0, 20));
+    setJobs(current => [{ ...job, text: input.text }, ...current.filter(item => item.id !== job.id)].slice(0, 50));
   }
 
   async function send(input: InputBody, continuation?: string) {
@@ -305,26 +396,29 @@ export function AssistantPage({ state, reload }: { state: StateDto | null; reloa
       </Form>
     </Card>
     <div className="assistant-results">
-      {jobs.map(job => {
-        const result = job.result;
-        const draft = result?.draft;
+      {Array.from(new Set(jobs.map(job => job.threadId))).map(threadId => {
+        const revisions = jobs.filter(job => job.threadId === threadId);
+        const latest = revisions[0];
+        const editable = revisions.find(job => job.result?.draft && !closed.has(job.id));
+        const result = latest.result;
+        const draft = editable?.result?.draft;
         const action = actions.find(item => item.id === draft?.action);
-        return <Card key={job.id} size="small" title={job.text || result?.message || (job.kind === 'execute' ? 'Выполнение' : 'Обработка команды')}
-          extra={<Tag color={job.status === 'failed' ? 'error' : 'processing'}>{states[job.status]}</Tag>}>
-          {job.error && <Alert type="error" showIcon message={job.error} />}
-          {draft && action && (closed.has(job.id)
-            ? <Typography.Text type="secondary">Черновик закрыт. Следующее действие отображается выше.</Typography.Text>
-            : <>
-              <Button type="link" onClick={() => { setSelectedDraft(job.id); composer.current?.focus(); }}>
+        const title = latest.rootText || revisions[revisions.length - 1].text || action?.label || result?.message || 'Обработка команды';
+        return <Card key={threadId} size="small" title={title}
+          extra={<Tag color={latest.status === 'failed' ? 'error' : 'processing'}>{states[latest.status]}</Tag>}>
+          {latest.error && <Alert type="error" showIcon message={latest.error} />}
+          {editable && draft && action && <>
+              <Button type="link" onClick={() => { setSelectedDraft(editable.id); composer.current?.focus(); }}>
                 Дополнить сообщением
               </Button>
-              <DraftForm action={action} draft={draft} state={state} submit={input => enqueue(input, job.id)} />
-            </>)}
+              <DraftForm key={editable.id} action={action} draft={draft} state={state} submit={input => enqueue(input, editable.id)} />
+            </>}
           {result?.choices && <Space wrap>{result.choices.map(id =>
-            <Button key={id} onClick={() => void send({ action: id, text: job.text })}>{actions.find(item => item.id === id)?.label ?? id}</Button>)}</Space>}
+            <Button key={id} onClick={() => void send({ action: id, text: latest.text })}>{actions.find(item => item.id === id)?.label ?? id}</Button>)}</Space>}
           {result?.data && <DataView data={result.data} />}
           {result?.download && <Button href={result.download} download>Скачать JSON</Button>}
           {result?.logisticsJobId && <DeliveryPlans id={result.logisticsJobId} prepare={send} />}
+          <DraftHistory threadId={threadId} revision={latest.id + latest.status} />
         </Card>;
       })}
     </div>

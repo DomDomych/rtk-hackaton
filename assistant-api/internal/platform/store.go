@@ -14,14 +14,25 @@ import (
 
 type Store struct{ Pool *pgxpool.Pool }
 type Job struct {
-	ID     string          `json:"id"`
-	Kind   string          `json:"kind"`
-	Status string          `json:"status"`
-	Result json.RawMessage `json:"result,omitempty"`
-	Error  string          `json:"error,omitempty"`
-	Text   string          `json:"text,omitempty"`
-	Parent string          `json:"parent,omitempty"`
+	ID       string          `json:"id"`
+	Kind     string          `json:"kind"`
+	Status   string          `json:"status"`
+	Result   json.RawMessage `json:"result,omitempty"`
+	Error    string          `json:"error,omitempty"`
+	Text     string          `json:"text,omitempty"`
+	Parent   string          `json:"parent,omitempty"`
+	ThreadID string          `json:"threadId"`
+	RootText string          `json:"rootText,omitempty"`
 }
+type HistoryEntry struct {
+	ID      string    `json:"id"`
+	Text    string    `json:"text,omitempty"`
+	Kind    string    `json:"kind"`
+	Status  string    `json:"status"`
+	Error   string    `json:"error,omitempty"`
+	Created time.Time `json:"created"`
+}
+
 type Task struct {
 	Job
 	Attempt int
@@ -41,7 +52,20 @@ input jsonb NOT NULL, draft jsonb, parent text UNIQUE, result jsonb, error text 
 created timestamptz NOT NULL DEFAULT now(), available timestamptz NOT NULL DEFAULT now(),
 published timestamptz, lease timestamptz, lease_token text, attempts integer NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS assistant_job_pending ON assistant_job(available,created) WHERE status IN ('queued','running');
-CREATE INDEX IF NOT EXISTS assistant_job_owner ON assistant_job(owner,created DESC);`)
+CREATE INDEX IF NOT EXISTS assistant_job_owner ON assistant_job(owner,created DESC);
+ALTER TABLE assistant_job ADD COLUMN IF NOT EXISTS thread_id text;
+WITH RECURSIVE tree AS (
+    SELECT id, owner, COALESCE(thread_id,id) AS root
+    FROM assistant_job AS base WHERE (parent IS NULL OR NOT EXISTS (
+        SELECT 1 FROM assistant_job AS prior WHERE prior.id=base.parent AND prior.owner=base.owner
+    )) AND EXISTS (SELECT 1 FROM assistant_job WHERE thread_id IS NULL)
+    UNION ALL
+    SELECT child.id, child.owner, COALESCE(child.thread_id,tree.root) FROM assistant_job AS child
+    JOIN tree ON child.parent=tree.id AND child.owner=tree.owner
+)
+UPDATE assistant_job AS job SET thread_id=tree.root FROM tree WHERE job.id=tree.id AND job.thread_id IS NULL;
+ALTER TABLE assistant_job ALTER COLUMN thread_id SET NOT NULL;
+CREATE INDEX IF NOT EXISTS assistant_job_thread ON assistant_job(owner,thread_id,created DESC);`)
 		return err
 	})
 }
@@ -53,10 +77,11 @@ func (s Store) Enqueue(ctx context.Context, owner, parent string, input assistan
 			return err
 		}
 		kind := "interpret"
+		var threadID string
 		var draft *assistant.Draft
 		if parent != "" {
-			existing := tx.QueryRow(ctx, `SELECT id,kind,status,result,error,COALESCE(parent,'') FROM assistant_job WHERE owner=$1 AND parent=$2`, owner, parent)
-			err := existing.Scan(&job.ID, &job.Kind, &job.Status, &job.Result, &job.Error, &job.Parent)
+			existing := tx.QueryRow(ctx, `SELECT id,kind,status,result,error,COALESCE(parent,''),thread_id FROM assistant_job WHERE owner=$1 AND parent=$2`, owner, parent)
+			err := existing.Scan(&job.ID, &job.Kind, &job.Status, &job.Result, &job.Error, &job.Parent, &job.ThreadID)
 			if err == nil {
 				if !continuation && job.Kind == "execute" {
 					return nil
@@ -69,7 +94,7 @@ func (s Store) Enqueue(ctx context.Context, owner, parent string, input assistan
 			var raw json.RawMessage
 			var original assistant.Input
 			var originalInput json.RawMessage
-			if err = tx.QueryRow(ctx, `SELECT result,input FROM assistant_job WHERE owner=$1 AND id=$2 AND kind='interpret' AND status='done' AND created>now()-interval '30 minutes'`, owner, parent).Scan(&raw, &originalInput); err != nil {
+			if err = tx.QueryRow(ctx, `SELECT result,input,thread_id FROM assistant_job WHERE owner=$1 AND id=$2 AND kind='interpret' AND status='done' AND created>now()-interval '30 minutes'`, owner, parent).Scan(&raw, &originalInput, &threadID); err != nil {
 				if errors.Is(err, pgx.ErrNoRows) {
 					return ErrDraft
 				}
@@ -108,34 +133,76 @@ func (s Store) Enqueue(ctx context.Context, owner, parent string, input assistan
 			return ErrLimit
 		}
 		id := rand.Text()
-		_, err := tx.Exec(ctx, `INSERT INTO assistant_job(id,owner,kind,input,draft,parent) VALUES($1,$2,$3,$4,$5,NULLIF($6,''))`, id, owner, kind, input, draft, parent)
-		job = Job{ID: id, Kind: kind, Status: "queued", Parent: parent}
+		if threadID == "" {
+			threadID = id
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO assistant_job(id,owner,kind,input,draft,parent,thread_id) VALUES($1,$2,$3,$4,$5,NULLIF($6,''),$7)`, id, owner, kind, input, draft, parent, threadID)
+		job = Job{ID: id, Kind: kind, Status: "queued", Parent: parent, ThreadID: threadID}
 		return err
 	})
 	return job, err
 }
 
-func (s Store) Get(ctx context.Context, owner, id string) (Job, error) {
+const jobColumns = `j.id,j.kind,j.status,j.result,j.error,COALESCE(j.input->>'text',''),
+COALESCE(j.parent,''),j.thread_id,COALESCE(root.input->>'text','')`
+const jobRoot = ` LEFT JOIN assistant_job AS root ON root.id=j.thread_id AND root.owner=j.owner `
+
+func scanJob(row interface{ Scan(...any) error }) (Job, error) {
 	var job Job
-	err := s.Pool.QueryRow(ctx, `SELECT id,kind,status,result,error,COALESCE(input->>'text',''),COALESCE(parent,'') FROM assistant_job WHERE owner=$1 AND id=$2`, owner, id).Scan(&job.ID, &job.Kind, &job.Status, &job.Result, &job.Error, &job.Text, &job.Parent)
+	err := row.Scan(&job.ID, &job.Kind, &job.Status, &job.Result, &job.Error, &job.Text, &job.Parent, &job.ThreadID, &job.RootText)
 	return job, err
 }
 
+func (s Store) Get(ctx context.Context, owner, id string) (Job, error) {
+	return scanJob(s.Pool.QueryRow(ctx, `SELECT `+jobColumns+` FROM assistant_job AS j `+jobRoot+`WHERE j.owner=$1 AND j.id=$2`, owner, id))
+}
+
 func (s Store) Recent(ctx context.Context, owner string) ([]Job, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT id,kind,status,result,error,COALESCE(input->>'text',''),COALESCE(parent,'') FROM assistant_job WHERE owner=$1 AND created>now()-interval '24 hours' ORDER BY created DESC LIMIT 20`, owner)
+	rows, err := s.Pool.Query(ctx, `WITH recent AS (
+        SELECT thread_id,max(created) AS updated FROM assistant_job WHERE owner=$1
+        GROUP BY thread_id HAVING max(created)>now()-interval '24 hours' ORDER BY updated DESC LIMIT 20
+    )
+    SELECT `+jobColumns+` FROM recent
+    CROSS JOIN LATERAL (
+        (SELECT id FROM assistant_job WHERE owner=$1 AND thread_id=recent.thread_id ORDER BY created DESC,id DESC LIMIT 1)
+        UNION
+        (SELECT draft.id FROM assistant_job AS draft
+        WHERE draft.owner=$1 AND draft.thread_id=recent.thread_id AND draft.result ? 'draft' AND draft.status='done'
+        AND NOT EXISTS (SELECT 1 FROM assistant_job AS child WHERE child.parent=draft.id)
+        ORDER BY draft.created DESC,draft.id DESC LIMIT 1)
+    ) AS selected
+    JOIN assistant_job AS j ON j.id=selected.id `+jobRoot+`ORDER BY recent.updated DESC,j.created DESC,j.id DESC`, owner)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	result := make([]Job, 0)
 	for rows.Next() {
-		var job Job
-		if err = rows.Scan(&job.ID, &job.Kind, &job.Status, &job.Result, &job.Error, &job.Text, &job.Parent); err != nil {
+		job, err := scanJob(rows)
+		if err != nil {
 			return nil, err
 		}
 		result = append(result, job)
 	}
 	return result, rows.Err()
+}
+
+func (s Store) History(ctx context.Context, owner, threadID string) ([]HistoryEntry, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT id,COALESCE(input->>'text',''),kind,status,error,created
+    FROM assistant_job WHERE owner=$1 AND thread_id=$2 ORDER BY created,id`, owner, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	entries := make([]HistoryEntry, 0)
+	for rows.Next() {
+		var entry HistoryEntry
+		if err = rows.Scan(&entry.ID, &entry.Text, &entry.Kind, &entry.Status, &entry.Error, &entry.Created); err != nil {
+			return nil, err
+		}
+		entries = append(entries, entry)
+	}
+	return entries, rows.Err()
 }
 
 func (s Store) PublishNext(ctx context.Context, publish func(context.Context, string, string) error) (bool, error) {
@@ -197,6 +264,6 @@ func (s Store) Retry(ctx context.Context, id, token string, delay time.Duration)
 }
 
 func (s Store) Cleanup(ctx context.Context) error {
-	_, err := s.Pool.Exec(ctx, `DELETE FROM assistant_job WHERE status IN ('done','failed') AND created<now()-interval '24 hours'`)
+	_, err := s.Pool.Exec(ctx, `DELETE FROM assistant_job WHERE thread_id IN (SELECT thread_id FROM assistant_job GROUP BY thread_id HAVING max(created)<now()-interval '24 hours' AND bool_and(status IN ('done','failed')))`)
 	return err
 }
