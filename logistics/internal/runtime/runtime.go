@@ -39,7 +39,11 @@ func Open() (*Dependencies, error) {
 		}).String()
 	}
 	queue := broker.New(brokerURL, Env("RABBITMQ_QUEUE", "logistics.plan.requested.v1"))
-	grpcClient, err := grpc.NewClient(Env("INVENTORY_GRPC_TARGET", "localhost:9090"), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	grpcClient, err := grpc.NewClient(
+		Env("INVENTORY_GRPC_TARGET", "localhost:9090"),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithDisableServiceConfig(),
+	)
 	if err != nil {
 		return nil, errors.New("invalid gRPC target")
 	}

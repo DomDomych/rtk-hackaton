@@ -2,10 +2,12 @@ package inventoryrpc
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 	"time"
 
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -43,8 +45,6 @@ func (c Client) Snapshot(ctx context.Context, event jobs.Event) (planner.Snapsho
 }
 
 func (c Client) Dispatch(ctx context.Context, plan jobs.StoredPlan, traceID string) (jobs.DispatchResult, error) {
-	ctx, cancel := callContext(ctx, traceID)
-	defer cancel()
 	request := &inventoryv1.DispatchPlanRequest{
 		PlanId: plan.ID, DatasetId: plan.DatasetID, Version: plan.Version, RequestId: plan.RequestID,
 		ExpiresAt: timestamppb.New(plan.ExpiresAt), LocalHolds: writeItems(plan.LocalHolds),
@@ -55,17 +55,29 @@ func (c Client) Dispatch(ctx context.Context, plan jobs.StoredPlan, traceID stri
 			Items: writeItems(transfer.Items), CostKopecks: transfer.Cost, DurationMinutes: transfer.Duration,
 		})
 	}
-	response, err := c.RPC.DispatchPlan(ctx, request)
-	if err != nil {
-		return jobs.DispatchResult{}, problem(err, true)
+	for attempt := 0; attempt < 2; attempt++ {
+		call, cancel := callContext(ctx, traceID)
+		response, err := c.RPC.DispatchPlan(call, request, grpc.WaitForReady(true))
+		cancel()
+		if err == nil {
+			return readDispatch(response), nil
+		}
+		code := status.Code(err)
+		if code != codes.Unavailable && code != codes.DeadlineExceeded {
+			return jobs.DispatchResult{}, problem(err, true)
+		}
+		slog.WarnContext(ctx, "inventory dispatch RPC failed", "request_id", traceID, "plan_id", plan.ID, "attempt", attempt+1, "grpc_code", code)
+		if ctx.Err() != nil {
+			break
+		}
 	}
-	return readDispatch(response), nil
+	return jobs.DispatchResult{}, jobs.ErrUnavailable
 }
 
 func (c Client) FindDispatch(ctx context.Context, planID, traceID string) (jobs.DispatchResult, error) {
 	ctx, cancel := callContext(ctx, traceID)
 	defer cancel()
-	response, err := c.RPC.GetDispatchByPlanID(ctx, &inventoryv1.GetDispatchByPlanIDRequest{PlanId: planID})
+	response, err := c.RPC.GetDispatchByPlanID(ctx, &inventoryv1.GetDispatchByPlanIDRequest{PlanId: planID}, grpc.WaitForReady(true))
 	if status.Code(err) == codes.NotFound {
 		return jobs.DispatchResult{}, jobs.ErrDispatchNotFound
 	}
