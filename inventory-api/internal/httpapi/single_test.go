@@ -105,7 +105,7 @@ func TestPostgresDemoScenario(t *testing.T) {
 		t.Fatalf("state did not persist: %+v", state)
 	}
 	service := inventory.NewService(inventory.NewPersistentStore(reopened))
-	handler := NewHandler(service, reopened.Ping)
+	handler := reopened.Idempotent(NewHandler(service, reopened.Ping))
 	multi, err := os.ReadFile("../../../logistics/testdata/multi-warehouse-demo.json")
 	if err != nil {
 		t.Fatal(err)
@@ -161,6 +161,31 @@ func TestPostgresDemoScenario(t *testing.T) {
 	replayed, err := rpc.DispatchPlan(ctx, plan)
 	if err != nil || len(replayed.Shipments) != 2 || replayed.Shipments[0].Id != dispatched.Shipments[0].Id {
 		t.Fatalf("dispatch replay: %v, %v", replayed, err)
+	}
+
+	send := func(name string) *httptest.ResponseRecorder {
+		payload, err := json.Marshal(map[string]string{"name": name, "expectedVersion": final.Version})
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := httptest.NewRequest(http.MethodPost, "/api/inventory/materials", bytes.NewReader(payload))
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Idempotency-Key", "assistant-operation-1")
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		return response
+	}
+	first := send("Новый материал")
+	expectCode(t, first, http.StatusCreated)
+	second := send("Новый материал")
+	expectCode(t, second, http.StatusCreated)
+	if !bytes.Equal(first.Body.Bytes(), second.Body.Bytes()) {
+		t.Fatal("duplicate operation changed response")
+	}
+	expectCode(t, send("Другое название"), http.StatusConflict)
+	latest := decode[stateViewDTO](t, call(handler, http.MethodGet, "/state", nil))
+	if len(latest.Materials) != len(final.Materials)+1 {
+		t.Fatal("duplicate operation changed the material catalog")
 	}
 }
 

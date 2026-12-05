@@ -25,10 +25,17 @@ docker compose up --build
 
 Импорт дополняет текущий набор. Для репетиции с чистой базой запускайте Compose под новым именем проекта, например `docker compose -p rtk-rehearsal up --build`. Если рабочий стек уже занимает порт 3000, укажите другой `FRONTEND_PORT` в окружении. Для проверки только MVP достаточно `docker compose up --build frontend` с зависимостями Inventory и PostgreSQL.
 
+## Чат диспетчера
+
+Включите чат командой `docker compose --profile assistant up --build -d` и откройте «Чат диспетчера». При первом запуске контейнер моделей загружает `intfloat/multilingual-e5-small` в том `embeddings-data`. Для уже загруженных образов и модели можно запустить тот же профиль с `--no-build --pull never`.
+
+Чат распознаёт команды по примерам, показывает существующие данные, а для записей открывает форму подтверждения. Список операций также доступен через «Выбрать действие». Ход работ виден в карточках сообщений. Подробнее о контрактах и очередях в [docs/ASSISTANT.md](docs/ASSISTANT.md).
+
 ## Проверки
 
 ```bash
 go -C api-gateway test ./...
+go -C assistant-api test ./...
 go -C inventory-api test ./...
 go -C logistics test ./...
 go -C reservation test ./...

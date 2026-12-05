@@ -50,7 +50,7 @@ func run() error {
 	defer listener.Close()
 
 	server := &http.Server{
-		Addr: env("HTTP_ADDR", ":8080"), Handler: httpapi.NewHandler(service, store.Ping),
+		Addr: env("HTTP_ADDR", ":8080"), Handler: store.Idempotent(httpapi.NewHandler(service, store.Ping)),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 12 * time.Second, IdleTimeout: 60 * time.Second,
 	}

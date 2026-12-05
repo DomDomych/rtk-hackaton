@@ -80,6 +80,10 @@ func handlePutRoute(service *inventory.Service) http.HandlerFunc {
 		var version string
 		var err error
 		switch {
+		case request.CreateOnly && request.FromWarehouseID == nil && request.ToWarehouseID == nil:
+			stored, version, err = scoped.CreateRoute(route, request.ExpectedVersion)
+		case request.CreateOnly:
+			err = &inventory.Error{Code: inventory.CodeValidationFailed, Message: "Для нового маршрута склады задаются в URL"}
 		case request.FromWarehouseID == nil && request.ToWarehouseID == nil:
 			stored, version, err = scoped.PutRoute(route, request.ExpectedVersion)
 		case request.FromWarehouseID == nil || request.ToWarehouseID == nil:

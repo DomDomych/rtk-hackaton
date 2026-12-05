@@ -109,6 +109,42 @@ services:
       timeout: 5s
       retries: 20
 
+  assistant-api:
+    profiles: ["assistant"]
+    build: ./assistant-api
+    environment: &assistant-env
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: ${POSTGRES_DB:?copy .env.example to .env}
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: ${RABBITMQ_USER:?set RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}
+      EMBEDDINGS_URL: "${ASSISTANT_EMBEDDINGS_URL:-http://embeddings:80}"
+      ASSISTANT_TIME_ZONE: "${ASSISTANT_TIME_ZONE:-Europe/Moscow}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  assistant-worker:
+    profiles: ["assistant"]
+    build: ./assistant-api
+    command: ["worker"]
+    environment: *assistant-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  embeddings:
+    profiles: ["assistant"]
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.10
+    command: ["--model-id", "intfloat/multilingual-e5-small"]
+    volumes:
+      - embeddings-data:/data
+
 volumes:
   postgres-data:
   rabbitmq-data:
+  embeddings-data:

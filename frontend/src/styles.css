@@ -201,3 +201,10 @@ body { margin: 0; min-width: 320px; overflow-x: hidden; }
 .request-date { white-space: nowrap; }
 .request-date-filter { width: min(100%, 248px); }
 .import-skipped { overflow-wrap: anywhere; max-height: 7rem; overflow: auto; }
+
+.assistant-page { max-width: 1180px; }
+.assistant-compose { margin-bottom: 16px; }
+.assistant-results { display: grid; gap: 12px; }
+.assistant-results .ant-form { max-width: 760px; }
+.assistant-results .ant-card-head-title { white-space: normal; overflow-wrap: anywhere; }
+.assistant-item { display: flex; }

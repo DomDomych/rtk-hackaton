@@ -45,11 +45,20 @@ func (s *Store) Close() { s.pool.Close() }
 func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
 
 func (s *Store) Load(ctx context.Context) (inventory.StoredState, error) {
+	if tx, ok := ctx.Value(operationTransaction{}).(pgx.Tx); ok {
+		return readState(tx.QueryRow(ctx, stateQuery))
+	}
 	return readState(s.pool.QueryRow(ctx, stateQuery))
 }
 
 func (s *Store) Mutate(ctx context.Context, change func(inventory.StoredState) (inventory.StoredState, error)) error {
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	var database interface {
+		Begin(context.Context) (pgx.Tx, error)
+	} = s.pool
+	if tx, ok := ctx.Value(operationTransaction{}).(pgx.Tx); ok {
+		database = tx
+	}
+	return pgx.BeginFunc(ctx, database, func(tx pgx.Tx) error {
 		current, err := readState(tx.QueryRow(ctx, stateQuery+" FOR UPDATE"))
 		if err != nil {
 			return err

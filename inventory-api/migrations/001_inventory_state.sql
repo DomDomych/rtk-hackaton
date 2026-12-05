@@ -8,3 +8,14 @@ CREATE TABLE IF NOT EXISTS inventory_state (
 
 INSERT INTO inventory_state (singleton) VALUES (true)
 ON CONFLICT (singleton) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS inventory_operation (
+    operation_id text PRIMARY KEY,
+    fingerprint text NOT NULL,
+    status smallint NOT NULL,
+    headers jsonb NOT NULL,
+    body bytea NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS inventory_operation_created ON inventory_operation(created_at);

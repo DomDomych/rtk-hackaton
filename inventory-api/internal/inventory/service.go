@@ -107,14 +107,18 @@ func (s *Service) Routes() ([]Route, error) {
 }
 
 func (s *Service) PutRoute(route Route, expectedVersion string) (Route, string, error) {
-	return s.saveRoute(route, expectedVersion, nil)
+	return s.saveRoute(route, expectedVersion, nil, false)
+}
+
+func (s *Service) CreateRoute(route Route, expectedVersion string) (Route, string, error) {
+	return s.saveRoute(route, expectedVersion, nil, true)
 }
 
 func (s *Service) EditRoute(from, to string, route Route, expectedVersion string) (Route, string, error) {
-	return s.saveRoute(route, expectedVersion, &routeKey{FromWarehouseID: from, ToWarehouseID: to})
+	return s.saveRoute(route, expectedVersion, &routeKey{FromWarehouseID: from, ToWarehouseID: to}, false)
 }
 
-func (s *Service) saveRoute(route Route, expectedVersion string, original *routeKey) (Route, string, error) {
+func (s *Service) saveRoute(route Route, expectedVersion string, original *routeKey, createOnly bool) (Route, string, error) {
 	version, err := s.write(func(tx *Tx) error {
 		if err := tx.checkVersion(expectedVersion); err != nil {
 			return err
@@ -136,6 +140,11 @@ func (s *Service) saveRoute(route Route, expectedVersion string, original *route
 		}
 		if err := validateRouteValues(route.CostPerUnitKopecks, route.DurationMinutes); err != nil {
 			return err
+		}
+		if createOnly {
+			if _, exists := tx.Route(route.FromWarehouseID, route.ToWarehouseID); exists {
+				return newError(CodeRouteExists, "Маршрут между этими складами уже существует")
+			}
 		}
 		if original != nil {
 			if _, exists := tx.Route(original.FromWarehouseID, original.ToWarehouseID); !exists {

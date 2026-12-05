@@ -92,6 +92,7 @@ type routeResponse struct {
 }
 
 type putRouteRequest struct {
+	CreateOnly         bool    `json:"createOnly,omitempty"`
 	FromWarehouseID    *string `json:"fromWarehouseId"`
 	ToWarehouseID      *string `json:"toWarehouseId"`
 	CostPerUnitKopecks *int64  `json:"costPerUnitKopecks"`
