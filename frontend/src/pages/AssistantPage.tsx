@@ -35,8 +35,8 @@ async function request<T>(path: string, value?: InputBody, method = value === un
   });
   const result = await response.json().catch(() => null);
   if (!response.ok) {
-    if (response.status === 502) throw new Error('Чат недоступен. Запустите профиль assistant.');
-    throw new Error(typeof result?.error === 'string' ? result.error : 'Запрос не выполнен');
+    if (result?.error?.code === 'UPSTREAM_UNAVAILABLE') throw new Error('Чат недоступен. Запустите профиль assistant.');
+    throw new Error(typeof result?.error === 'string' ? result.error : result?.error?.message || 'Запрос не выполнен');
   }
   return result as T;
 }

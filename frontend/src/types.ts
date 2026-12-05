@@ -40,7 +40,7 @@ export interface DispatcherApi {
   saveRoute(route: Route, version: string, original?: Route): Promise<void>;
   getShipments(): Promise<Shipment[]>;
   receiveShipment(id: string): Promise<void>;
-  createJob(requestId: string, datasetId: string): Promise<PlanningJob>;
+  createJob(requestId: string, datasetId: string, expectedVersion?: string): Promise<PlanningJob>;
   getJob(jobId: string): Promise<PlanningJob>;
   dispatchPlan(planId: string, requestId: string): Promise<void>;
 }

@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -51,7 +52,7 @@ func TestLogisticsRoundTrip(t *testing.T) {
 	redisClient := redis.NewClient(&redis.Options{Addr: redisAddr, ContextTimeoutEnabled: true})
 	defer redisClient.Close()
 	store := jobstore.Store{Client: redisClient}
-	queue := broker.New(rabbitURL, "logistics.plan.requested.v1.integration")
+	queue := broker.New(rabbitURL, "logistics.plan.requested.v1.integration."+rand.Text())
 	service := jobs.Service{Store: store, Publisher: queue, Inventory: inventoryrpc.Client{RPC: inventoryv1.NewInventoryServiceClient(conn)}, PlanTTL: time.Minute}
 	done := make(chan struct{})
 	go func() { defer close(done); queue.Run(ctx, service.Process) }()
@@ -59,7 +60,9 @@ func TestLogisticsRoundTrip(t *testing.T) {
 	handler := httpapi.NewHandler(service, store, func(ctx context.Context) error { return redisClient.Ping(ctx).Err() })
 
 	var state jobs.State
-	call(t, handler, http.MethodPost, "/api/logistics/jobs", `{"datasetId":"test","requestId":"R101"}`, http.StatusAccepted, &state)
+	dataset := "test-" + rand.Text()
+	input := `{"datasetId":"` + dataset + `","requestId":"R101","expectedVersion":"11"}`
+	call(t, handler, http.MethodPost, "/api/logistics/jobs", input, http.StatusAccepted, &state)
 	if state.ID == "" || state.Status != jobs.Queued {
 		t.Fatalf("queued response: %+v", state)
 	}
@@ -79,11 +82,16 @@ func TestLogisticsRoundTrip(t *testing.T) {
 		t.Fatalf("plans: %+v", state.Plans)
 	}
 	planID := state.Plans[0].ID
-	if err = service.Process(ctx, jobs.Event{JobID: state.ID, DatasetID: "test", RequestID: "R101", RequestedAt: time.Now(), TraceID: "duplicate"}); err != nil {
+	if err = service.Process(ctx, jobs.Event{JobID: state.ID, DatasetID: dataset, RequestID: "R101", RequestedAt: time.Now(), TraceID: "duplicate"}); err != nil {
 		t.Fatal(err)
 	}
 	if inventory.snapshots.Load() != 1 {
 		t.Fatal("duplicate delivery recalculated the plan")
+	}
+	var same jobs.State
+	call(t, handler, http.MethodPost, "/api/logistics/jobs", input, http.StatusAccepted, &same)
+	if same.ID != state.ID || same.Status != jobs.Completed {
+		t.Fatalf("repeated submit = %+v, want completed job %s", same, state.ID)
 	}
 	dispatchPath := "/api/logistics/plans/" + planID + "/dispatch"
 	call(t, handler, http.MethodPost, dispatchPath+"?requestId=R102", "", http.StatusConflict, nil)
@@ -137,7 +145,7 @@ func TestRetryExhaustionSetsTerminalStatus(t *testing.T) {
 		<-failuresDone
 	}()
 
-	state, err := service.Submit(ctx, "dataset", "request", "trace")
+	state, err := service.Submit(ctx, "dataset", "request", "1", "trace")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,6 +167,47 @@ func TestRetryExhaustionSetsTerminalStatus(t *testing.T) {
 				return
 			}
 		}
+	}
+}
+
+func TestConcurrentSubmissionsShareJob(t *testing.T) {
+	redisAddr, rabbitURL := os.Getenv("TEST_REDIS_ADDR"), os.Getenv("TEST_RABBITMQ_URL")
+	if redisAddr == "" || rabbitURL == "" {
+		t.Skip("requires disposable Redis and RabbitMQ")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	client := redis.NewClient(&redis.Options{Addr: redisAddr, ContextTimeoutEnabled: true})
+	defer client.Close()
+	queue := broker.New(rabbitURL, "logistics.dedup.integration."+rand.Text())
+	service := jobs.Service{Store: jobstore.Store{Client: client}, Publisher: queue}
+	dataset := rand.Text()
+	type result struct {
+		id  string
+		err error
+	}
+	results := make(chan result, 12)
+	var callers sync.WaitGroup
+	for range cap(results) {
+		callers.Add(1)
+		go func() {
+			defer callers.Done()
+			state, err := service.Submit(ctx, dataset, "R101", "1", rand.Text())
+			results <- result{state.ID, err}
+		}()
+	}
+	callers.Wait()
+	close(results)
+	var id string
+	for actual := range results {
+		if actual.err != nil || actual.id == "" || (id != "" && actual.id != id) {
+			t.Fatalf("got %+v, expected id %q", actual, id)
+		}
+		id = actual.id
+	}
+	next, err := service.Submit(ctx, dataset, "R101", "2", rand.Text())
+	if err != nil || next.ID == "" || next.ID == id {
+		t.Fatalf("new version result = %+v, %v", next, err)
 	}
 }
 
@@ -197,7 +246,7 @@ func (s *inventoryServer) GetPlanningSnapshot(_ context.Context, r *inventoryv1.
 }
 
 func (s *inventoryServer) DispatchPlan(_ context.Context, r *inventoryv1.DispatchPlanRequest) (*inventoryv1.DispatchResult, error) {
-	if r.GetDatasetId() != "test" || r.GetVersion() != "11" || r.GetRequestId() != "R101" ||
+	if !strings.HasPrefix(r.GetDatasetId(), "test-") || r.GetVersion() != "11" || r.GetRequestId() != "R101" ||
 		len(r.GetLocalHolds()) != 1 || r.GetLocalHolds()[0].GetQuantity() != 1 || len(r.GetTransfers()) != 1 ||
 		r.GetTransfers()[0].GetCostKopecks() != 250 || r.GetExpiresAt().CheckValid() != nil {
 		return nil, status.Error(codes.InvalidArgument, "invalid plan")

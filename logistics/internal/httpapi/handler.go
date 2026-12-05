@@ -8,13 +8,14 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"strings"
 	"time"
 
 	"rtk-hackaton/logistics/internal/jobs"
 )
 
 type Backend interface {
-	Submit(context.Context, string, string, string) (jobs.State, error)
+	Submit(context.Context, string, string, string, string) (jobs.State, error)
 	Dispatch(context.Context, string, string, string) (jobs.DispatchResult, error)
 }
 
@@ -38,7 +39,27 @@ func NewHandler(service Backend, store JobReader, probe func(context.Context) er
 	mux.HandleFunc("POST /api/logistics/jobs", h.submit)
 	mux.HandleFunc("GET /api/logistics/jobs/{jobId}", h.job)
 	mux.HandleFunc("POST /api/logistics/plans/{planId}/dispatch", h.dispatch)
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, pattern := mux.Handler(r)
+		if pattern != "" {
+			mux.ServeHTTP(w, r)
+			return
+		}
+		allowed := make([]string, 0, 3)
+		for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost} {
+			probe := *r
+			probe.Method = method
+			if _, match := mux.Handler(&probe); match != "" {
+				allowed = append(allowed, method)
+			}
+		}
+		if len(allowed) != 0 {
+			w.Header().Set("Allow", strings.Join(allowed, ", "))
+			writeError(w, r, jobs.Problem{Status: http.StatusMethodNotAllowed, Failure: jobs.Failure{Code: "METHOD_NOT_ALLOWED", Message: "Метод не поддерживается"}})
+		} else {
+			writeError(w, r, jobs.Problem{Status: http.StatusNotFound, Failure: jobs.Failure{Code: "NOT_FOUND", Message: "Адрес не найден"}})
+		}
+	})
 }
 
 func health(w http.ResponseWriter, _ *http.Request) {
@@ -64,8 +85,9 @@ func (h handler) submit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		DatasetID string `json:"datasetId"`
-		RequestID string `json:"requestId"`
+		DatasetID       string `json:"datasetId"`
+		RequestID       string `json:"requestId"`
+		ExpectedVersion string `json:"expectedVersion"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
 	decoder.DisallowUnknownFields()
@@ -81,7 +103,7 @@ func (h handler) submit(w http.ResponseWriter, r *http.Request) {
 		bodyError(w, r, err)
 		return
 	}
-	state, err := h.service.Submit(r.Context(), input.DatasetID, input.RequestID, r.Header.Get("X-Request-ID"))
+	state, err := h.service.Submit(r.Context(), input.DatasetID, input.RequestID, input.ExpectedVersion, r.Header.Get("X-Request-ID"))
 	if err != nil {
 		writeError(w, r, err)
 		return

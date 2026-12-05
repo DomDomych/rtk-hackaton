@@ -3,6 +3,8 @@ package jobs
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"strings"
 	"time"
@@ -52,6 +54,7 @@ type Event struct {
 	RequestID   string    `json:"requestId"`
 	RequestedAt time.Time `json:"requestedAt"`
 	TraceID     string    `json:"traceId"`
+	Version     string    `json:"version,omitempty"`
 }
 
 func ValidID(id string) bool {
@@ -59,7 +62,8 @@ func ValidID(id string) bool {
 }
 
 func (e Event) Valid() bool {
-	return ValidID(e.JobID) && ValidID(e.DatasetID) && ValidID(e.RequestID) && ValidID(e.TraceID) && !e.RequestedAt.IsZero()
+	return ValidID(e.JobID) && ValidID(e.DatasetID) && ValidID(e.RequestID) && ValidID(e.TraceID) &&
+		(e.Version == "" || ValidID(e.Version)) && !e.RequestedAt.IsZero()
 }
 
 type Plan struct {
@@ -102,6 +106,7 @@ type DispatchResult struct {
 }
 
 type Store interface {
+	Reuse(context.Context, string, func(context.Context) (State, error)) (State, error)
 	Create(context.Context, State) error
 	DropQueued(context.Context, string)
 	Job(context.Context, string) (State, error)
@@ -128,25 +133,38 @@ type Service struct {
 	PlanTTL   time.Duration
 }
 
-func (s Service) Submit(ctx context.Context, datasetID, requestID, traceID string) (State, error) {
-	if !ValidID(datasetID) || !ValidID(requestID) {
+func (s Service) Submit(ctx context.Context, datasetID, requestID, version, traceID string) (State, error) {
+	if !ValidID(datasetID) || !ValidID(requestID) || (version != "" && !ValidID(version)) {
 		return State{}, ErrInvalid
 	}
 	if !ValidID(traceID) {
 		traceID = rand.Text()
 	}
-	event := Event{rand.Text(), datasetID, requestID, time.Now().UTC(), traceID}
-	state := newState(event.JobID, Queued)
-	if err := s.Store.Create(ctx, state); err != nil {
-		return State{}, err
+	event := Event{
+		JobID: rand.Text(), DatasetID: datasetID, RequestID: requestID,
+		RequestedAt: time.Now().UTC(), TraceID: traceID, Version: version,
 	}
-	if err := s.Publisher.Publish(ctx, event); err != nil {
-		if errors.Is(err, ErrQueueFull) {
-			s.Store.DropQueued(ctx, event.JobID)
+	if event.Version == "" {
+		snapshot, err := s.snapshot(ctx, event)
+		if err != nil {
+			return State{}, err
 		}
-		return State{}, err
+		event.Version = snapshot.Version
 	}
-	return state, nil
+	key := sha256.Sum256([]byte(datasetID + "\x00" + requestID + "\x00" + event.Version))
+	return s.Store.Reuse(ctx, hex.EncodeToString(key[:]), func(ctx context.Context) (State, error) {
+		state := newState(event.JobID, Queued)
+		if err := s.Store.Create(ctx, state); err != nil {
+			return State{}, err
+		}
+		if err := s.Publisher.Publish(ctx, event); err != nil {
+			if errors.Is(err, ErrQueueFull) {
+				s.Store.DropQueued(ctx, event.JobID)
+			}
+			return State{}, err
+		}
+		return state, nil
+	})
 }
 
 func (s Service) Dispatch(ctx context.Context, id, requestID, traceID string) (DispatchResult, error) {
@@ -219,6 +237,9 @@ func (s Service) snapshot(ctx context.Context, event Event) (planner.Snapshot, e
 		if err == nil {
 			if snapshot.DatasetID != event.DatasetID || snapshot.RequestID != event.RequestID || snapshot.Version == "" {
 				return planner.Snapshot{}, planner.ErrSnapshot
+			}
+			if event.Version != "" && event.Version != snapshot.Version {
+				return planner.Snapshot{}, ErrStale
 			}
 			return snapshot, nil
 		}

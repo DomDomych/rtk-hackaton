@@ -12,8 +12,10 @@ import (
 )
 
 const (
-	defaultBodyLimit = 1 << 20
-	importBodyLimit  = 8 << 20
+	defaultBodyLimit        = 1 << 20
+	officialImportBodyLimit = 2 << 20
+	importBodyLimit         = 8 << 20
+	datasetNotFound         = "DATASET_NOT_FOUND"
 )
 
 var statusByCode = map[string]int{
@@ -25,6 +27,7 @@ var statusByCode = map[string]int{
 	inventory.CodeMethodNotAllowed:      http.StatusMethodNotAllowed,
 	inventory.CodeValidationFailed:      http.StatusUnprocessableEntity,
 	inventory.CodeNotFound:              http.StatusNotFound,
+	datasetNotFound:                     http.StatusNotFound,
 	inventory.CodeWarehouseNotFound:     http.StatusNotFound,
 	inventory.CodeRouteNotFound:         http.StatusNotFound,
 	inventory.CodeMaterialNotFound:      http.StatusNotFound,
@@ -42,6 +45,7 @@ var statusByCode = map[string]int{
 	inventory.CodeShipmentsInTransit:    http.StatusConflict,
 	inventory.CodeConflict:              http.StatusConflict,
 	inventory.CodeInternal:              http.StatusInternalServerError,
+	inventory.CodeDependencyUnavailable: http.StatusServiceUnavailable,
 	inventory.CodeUnsupportedMediaType:  http.StatusUnsupportedMediaType,
 }
 
@@ -58,6 +62,7 @@ var messageByCode = map[string]string{
 	inventory.CodeMethodNotAllowed:      "Действие не поддерживается",
 	inventory.CodeValidationFailed:      "Проверьте введённые данные",
 	inventory.CodeNotFound:              "Адрес не найден",
+	datasetNotFound:                     "Сначала загрузите набор данных",
 	inventory.CodeWarehouseNotFound:     "Склад не найден",
 	inventory.CodeRouteNotFound:         "Маршрут не найден",
 	inventory.CodeRequestNotFound:       "Заявка не найдена",
@@ -72,6 +77,7 @@ var messageByCode = map[string]string{
 	inventory.CodeShipmentsInTransit:    "Сначала примите грузы в пути",
 	inventory.CodeConflict:              "Действие противоречит текущему состоянию",
 	inventory.CodeInternal:              "Внутренняя ошибка сервера",
+	inventory.CodeDependencyUnavailable: "Хранилище недоступно",
 }
 
 func decodeBody(w http.ResponseWriter, r *http.Request, limit int64, target any) error {
@@ -113,14 +119,22 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 }
 
 func writeServiceError(w http.ResponseWriter, r *http.Request, err error) {
-	code := inventory.CodeOf(err)
-	log.Printf("request_id=%s error_code=%s error=%v", requestID(r), code, err)
+	writeError(w, r, inventory.CodeOf(err), "", err)
+}
+
+func writeError(w http.ResponseWriter, r *http.Request, code, message string, err error) {
 	status, known := statusByCode[code]
 	if !known {
 		code = inventory.CodeInternal
 		status = http.StatusInternalServerError
 	}
-	message := messageByCode[code]
+	if message == "" {
+		message = messageByCode[code]
+	}
+	if detail := []rune(message); len(detail) > 250 {
+		message = string(detail[:250]) + "…"
+	}
+	log.Printf("request_id=%s error_code=%s method=%s path=%q error=%.500q", requestID(r), code, r.Method, r.URL.Path, err.Error())
 	writeJSON(w, status, errorResponse{Error: errorBody{
 		Code:      code,
 		Message:   message,
@@ -131,13 +145,7 @@ func writeServiceError(w http.ResponseWriter, r *http.Request, err error) {
 func writeImportError(w http.ResponseWriter, r *http.Request, err error) {
 	var failure *inventory.Error
 	if errors.As(err, &failure) && (failure.Code == inventory.CodeValidationFailed || failure.Code == inventory.CodeInvalidRequest) {
-		detail := []rune(failure.Message)
-		if len(detail) > 250 {
-			detail = append(detail[:250], '…')
-		}
-		writeJSON(w, statusByCode[failure.Code], errorResponse{Error: errorBody{
-			Code: failure.Code, Message: string(detail), RequestID: requestID(r),
-		}})
+		writeError(w, r, failure.Code, failure.Message, err)
 		return
 	}
 	writeServiceError(w, r, err)

@@ -128,6 +128,8 @@ func rpcError(err error) error {
 		code = codes.InvalidArgument
 	case inventory.CodeStalePlan, inventory.CodePlanExpired, inventory.CodeRequestNotWaiting, inventory.CodeConflict:
 		code = codes.FailedPrecondition
+	case inventory.CodeDependencyUnavailable:
+		code = codes.Unavailable
 	}
 	if ctxStatus := status.FromContextError(err); ctxStatus.Code() != codes.Unknown {
 		return ctxStatus.Err()

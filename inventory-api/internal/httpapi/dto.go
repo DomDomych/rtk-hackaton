@@ -269,6 +269,13 @@ func toShipmentDTO(shipment inventory.Shipment) shipmentDTO {
 }
 
 func (request multiImportRequest) dataset() (inventory.Dataset, error) {
+	counts := inventory.MultiImportCounts{
+		Warehouses: len(request.Warehouses), Materials: len(request.Materials), Stock: len(request.Stock),
+		Requests: len(request.Requests), Routes: len(request.Routes),
+	}
+	if err := counts.Validate(); err != nil {
+		return inventory.Dataset{}, err
+	}
 	dataset := inventory.Dataset{
 		Materials:  request.Materials,
 		Warehouses: make([]inventory.Warehouse, 0, len(request.Warehouses)),

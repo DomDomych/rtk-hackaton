@@ -117,7 +117,7 @@ export function RequestDetail({ request, state, api, onClose, setState, reload }
     }
     setBusy('plan'); setError('');
     try {
-      const created = await api.createJob(request.id, state.datasetId);
+      const created = await api.createJob(request.id, state.datasetId, state.version);
       setCalculation({ version: state.version, job: created });
       try {
         localStorage.setItem(cacheKey, JSON.stringify({ jobId: created.jobId, version: state.version }));

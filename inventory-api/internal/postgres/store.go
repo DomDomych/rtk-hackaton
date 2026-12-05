@@ -4,8 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"rtk-hackaton/inventory-api/internal/inventory"
 	"rtk-hackaton/inventory-api/migrations"
@@ -58,7 +62,7 @@ func (s *Store) Mutate(ctx context.Context, change func(inventory.StoredState) (
 	if tx, ok := ctx.Value(operationTransaction{}).(pgx.Tx); ok {
 		database = tx
 	}
-	return pgx.BeginFunc(ctx, database, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, database, func(tx pgx.Tx) error {
 		current, err := readState(tx.QueryRow(ctx, stateQuery+" FOR UPDATE"))
 		if err != nil {
 			return err
@@ -73,10 +77,23 @@ func (s *Store) Mutate(ctx context.Context, change func(inventory.StoredState) (
 		`, next.Version, next.DatasetID, next.Data)
 		return err
 	})
+	return storageError(err)
 }
 
 func readState(row pgx.Row) (inventory.StoredState, error) {
 	var state inventory.StoredState
 	err := row.Scan(&state.Version, &state.DatasetID, &state.Data)
-	return state, err
+	return state, storageError(err)
+}
+
+func storageError(err error) error {
+	var connection *pgconn.ConnectError
+	var network net.Error
+	var pg *pgconn.PgError
+	if errors.As(err, &connection) || errors.As(err, &network) || errors.Is(err, io.EOF) ||
+		errors.Is(err, context.DeadlineExceeded) ||
+		(errors.As(err, &pg) && (strings.HasPrefix(pg.Code, "08") || strings.HasPrefix(pg.Code, "57P0") || pg.Code == "53300")) {
+		return fmt.Errorf("%w: %w", inventory.ErrDependencyUnavailable, err)
+	}
+	return err
 }

@@ -233,6 +233,15 @@ func checkDemo(t *testing.T, handler http.Handler) {
 	if unchanged := call(handler, "GET", "/export", nil); !bytes.Equal(before.Body.Bytes(), unchanged.Body.Bytes()) {
 		t.Fatal("invalid import changed active state")
 	}
+	for _, invalidQuantity := range []string{`"1"`, `1.5`} {
+		bad := call(handler, "POST", "/import", []byte(`{"stock":{"A":`+invalidQuantity+`},"requests":[]}`))
+		expectCode(t, bad, 422)
+		body := decode[errorResponse](t, bad).Error
+		if body.Code != "VALIDATION_FAILED" || !strings.Contains(body.Message, "stock.A") ||
+			strings.Contains(body.Message, "int64") || strings.Contains(body.Message, "unmarshal") {
+			t.Fatalf("unexpected error: %+v", body)
+		}
+	}
 
 	codes := make(chan int, 2)
 	for range 2 {

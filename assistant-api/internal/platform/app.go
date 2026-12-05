@@ -167,7 +167,17 @@ func (a App) Handler() http.Handler {
 	mux.HandleFunc("POST /api/assistant/messages", a.enqueue)
 	mux.HandleFunc("POST /api/assistant/jobs/{id}/confirm", a.enqueue)
 	mux.HandleFunc("POST /api/assistant/jobs/{id}/continue", a.enqueue)
-	return mux
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		respond(w, http.StatusNotFound, map[string]string{"error": "Адрес не найден"})
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := r.Header.Get("X-Request-ID")
+		if id == "" {
+			id = rand.Text()
+		}
+		w.Header().Set("X-Request-ID", id)
+		mux.ServeHTTP(w, r)
+	})
 }
 
 func (a App) clearHistory(w http.ResponseWriter, r *http.Request) {
@@ -253,6 +263,19 @@ func owner(w http.ResponseWriter, r *http.Request) string {
 }
 
 func respond(w http.ResponseWriter, status int, value any) {
+	if failure, ok := value.(map[string]string); ok && status >= 400 {
+		codes := map[int]string{
+			400: "INVALID_REQUEST", 404: "NOT_FOUND", 409: "CONFLICT", 413: "PAYLOAD_TOO_LARGE",
+			415: "UNSUPPORTED_MEDIA_TYPE", 422: "VALIDATION_FAILED", 429: "QUEUE_FULL", 503: "DEPENDENCY_UNAVAILABLE",
+		}
+		code := codes[status]
+		if code == "" {
+			code = "INTERNAL"
+		}
+		id := w.Header().Get("X-Request-ID")
+		log.Printf("request_id=%q error_code=%s status=%d", id, code, status)
+		value = map[string]map[string]string{"error": {"code": code, "message": failure["error"], "requestId": id}}
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)

@@ -9,6 +9,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -20,6 +21,9 @@ func main() {
 	mux.Handle("/api/assistant/", upstream("ASSISTANT_URL", "http://assistant-api:8080"))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		writeError(w, http.StatusNotFound, "NOT_FOUND", "Адрес не найден")
 	})
 
 	server := &http.Server{
@@ -48,13 +52,19 @@ func upstream(variable, fallback string) http.Handler {
 			request.SetURL(target)
 			request.SetXForwarded()
 		},
+		ModifyResponse: func(response *http.Response) error {
+			response.Header.Del("X-Request-ID")
+			return nil
+		},
 		Transport: transport,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			log.Printf("request_id=%s upstream_error=%v", r.Header.Get("X-Request-ID"), err)
-			writeError(w, http.StatusBadGateway, "UPSTREAM_UNAVAILABLE", "Сервис недоступен")
+			writeError(w, http.StatusServiceUnavailable, "UPSTREAM_UNAVAILABLE", "Сервис недоступен")
 		},
 	}
 }
+
+var validRequestID = regexp.MustCompile(`^[a-zA-Z0-9._:-]{1,128}$`)
 
 func gateway(next http.Handler, allowedOrigins string) http.Handler {
 	allowed := make(map[string]bool)
@@ -64,7 +74,10 @@ func gateway(next http.Handler, allowedOrigins string) http.Handler {
 		}
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requestID := rand.Text()
+		requestID := r.Header.Get("X-Request-ID")
+		if len(r.Header.Values("X-Request-ID")) != 1 || !validRequestID.MatchString(requestID) {
+			requestID = rand.Text()
+		}
 		r.Header.Set("X-Request-ID", requestID)
 		w.Header().Set("X-Request-ID", requestID)
 		w.Header().Add("Vary", "Origin")
@@ -94,6 +107,7 @@ func gateway(next http.Handler, allowedOrigins string) http.Handler {
 }
 
 func writeError(w http.ResponseWriter, status int, code, message string) {
+	log.Printf("request_id=%s error_code=%s status=%d", w.Header().Get("X-Request-ID"), code, status)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]map[string]string{

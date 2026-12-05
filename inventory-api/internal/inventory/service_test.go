@@ -2,10 +2,38 @@ package inventory
 
 import (
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 )
+
+func TestMultiImportRejectsOversizedCollections(t *testing.T) {
+	service := newTestService(t)
+	initial, err := service.MultiImport(standardDataset())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range []struct {
+		name string
+		data Dataset
+	}{
+		{"stock", Dataset{Stock: make([]StockItem, maxImportStock+1)}},
+		{"requests", Dataset{Requests: make([]Request, maxItemsPerList+1)}},
+		{"routes", Dataset{Routes: make([]Route, maxImportRoutes+1)}},
+	} {
+		t.Run(entry.name, func(t *testing.T) {
+			_, err := service.MultiImport(entry.data)
+			if CodeOf(err) != CodeValidationFailed || !strings.Contains(MessageOf(err), entry.name) {
+				t.Fatalf("unexpected validation: %v", err)
+			}
+			after, err := service.StateView()
+			if err != nil || after.DatasetID != initial.DatasetID || after.Version != initial.Version {
+				t.Fatalf("rejected import changed inventory: version=%s, error=%v", after.Version, err)
+			}
+		})
+	}
+}
 
 func newTestService(t *testing.T) *Service {
 	t.Helper()

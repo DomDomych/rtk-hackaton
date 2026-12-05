@@ -1,4 +1,5 @@
 import { createReadStream } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import { createServer, request } from 'node:http';
 import { extname, resolve, sep } from 'node:path';
@@ -22,7 +23,10 @@ if (gateway.protocol !== 'http:') {
 }
 
 function proxy(req, res) {
-  const headers = { ...req.headers, host: gateway.host };
+  const incomingID = req.headers['x-request-id'];
+  const requestId = typeof incomingID === 'string' && /^[a-zA-Z0-9._:-]{1,128}$/.test(incomingID)
+    ? incomingID : randomUUID();
+  const headers = { ...req.headers, host: gateway.host, 'x-request-id': requestId };
   delete headers.connection;
   delete headers.upgrade;
 
@@ -33,23 +37,23 @@ function proxy(req, res) {
     path: req.url,
     headers,
   }, (response) => {
-    res.writeHead(response.statusCode ?? 502, response.headers);
+    res.writeHead(response.statusCode ?? 503, response.headers);
     response.on('error', () => res.destroy());
     response.pipe(res);
   });
 
   upstream.setTimeout(20_000, () => upstream.destroy(new Error('Gateway timeout')));
   upstream.on('error', (error) => {
-    console.error('gateway_proxy_error', { method: req.method, path: new URL(req.url, 'http://frontend').pathname, message: error.message });
+    console.error('gateway_proxy_error', { requestId, method: req.method, path: new URL(req.url, 'http://frontend').pathname, message: error.message });
     if (res.headersSent) {
       res.destroy();
       return;
     }
-    res.writeHead(502, { 'content-type': 'application/json' });
+    res.writeHead(503, { 'content-type': 'application/json', 'x-request-id': requestId });
     res.end(JSON.stringify({ error: {
       code: 'GATEWAY_UNAVAILABLE',
       message: 'Шлюз API недоступен',
-      requestId: '',
+      requestId,
     } }));
   });
   res.on('close', () => {

@@ -6,6 +6,25 @@ import (
 	"testing"
 )
 
+func TestGatewayRequestID(t *testing.T) {
+	handler := gateway(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Request-ID") == "" || r.Header.Get("X-Request-ID") != w.Header().Get("X-Request-ID") {
+			t.Fatal("request and response IDs differ")
+		}
+		writeError(w, http.StatusNotFound, "NOT_FOUND", "Адрес не найден")
+	}), "")
+	for _, id := range []string{"audit-preserved-id", "", "invalid id"} {
+		request := httptest.NewRequest(http.MethodGet, "/api/unknown", nil)
+		request.Header.Set("X-Request-ID", id)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		got := response.Header().Get("X-Request-ID")
+		if !validRequestID.MatchString(got) || (validRequestID.MatchString(id) && got != id) {
+			t.Fatalf("incoming ID %q, got %q", id, got)
+		}
+	}
+}
+
 func TestGatewayOriginForWrites(t *testing.T) {
 	handler := gateway(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusAccepted)

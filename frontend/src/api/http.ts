@@ -92,7 +92,7 @@ export class HttpApi implements DispatcherApi {
   }
   async getShipments() { return ((await (await call(`${inventory}/shipments`)).json()) as { shipments: Shipment[] }).shipments; }
   async receiveShipment(shipmentId: string) { await call(`${inventory}/shipments/${id(shipmentId)}/receive`, { method: 'POST' }); }
-  async createJob(requestId: string, datasetId: string) { return (await (await call(`${logistics}/jobs`, json({ requestId, datasetId }))).json()) as PlanningJob; }
+  async createJob(requestId: string, datasetId: string, expectedVersion?: string) { return (await (await call(`${logistics}/jobs`, json({ requestId, datasetId, expectedVersion }))).json()) as PlanningJob; }
   async getJob(jobId: string) { return (await (await call(`${logistics}/jobs/${id(jobId)}`)).json()) as PlanningJob; }
   async dispatchPlan(planId: string, requestId: string) { await call(`${logistics}/plans/${id(planId)}/dispatch?requestId=${id(requestId)}`, { method: 'POST' }); }
 }

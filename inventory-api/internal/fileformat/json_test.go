@@ -41,14 +41,13 @@ func TestImportLimits(t *testing.T) {
 		{"positions per request", 500, 100, 21, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			data := input{Stock: make(map[string]*int64), Requests: make([]request, 0, tc.requests)}
-			items := make(map[string]int64)
-			var quantity int64 = 10
+			data := input{Stock: make(map[string]json.RawMessage), Requests: make([]request, 0, tc.requests)}
+			items := make(map[string]json.RawMessage)
 			for i := range tc.materials {
 				sku := fmt.Sprintf("M%03d", i)
-				data.Stock[sku] = &quantity
+				data.Stock[sku] = json.RawMessage("10")
 				if i < tc.items {
-					items[sku] = 1
+					items[sku] = json.RawMessage("1")
 				}
 			}
 			for i := range tc.requests {

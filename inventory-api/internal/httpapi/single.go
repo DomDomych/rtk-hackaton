@@ -19,7 +19,7 @@ func handleImport(service *inventory.Service) http.HandlerFunc {
 			writeImportError(w, r, err)
 			return
 		}
-		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 2<<20))
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, officialImportBodyLimit))
 		if err != nil {
 			var limit *http.MaxBytesError
 			code, message := inventory.CodeInvalidRequest, "Не удалось прочитать файл"
@@ -31,7 +31,12 @@ func handleImport(service *inventory.Service) http.HandlerFunc {
 		}
 		dataset, err := fileformat.Parse(raw)
 		if err != nil {
-			writeImportError(w, r, &inventory.Error{Code: inventory.CodeValidationFailed, Message: err.Error()})
+			detail := err
+			var validation fileformat.ValidationError
+			if errors.As(err, &validation) && validation.Cause != nil {
+				detail = validation.Cause
+			}
+			writeError(w, r, inventory.CodeValidationFailed, err.Error(), detail)
 			return
 		}
 		view, err := service.WithContext(r.Context()).ImportSingle(dataset)
@@ -67,8 +72,7 @@ func handleExport(service *inventory.Service) http.HandlerFunc {
 			return
 		}
 		if view.DatasetID == "" {
-			const code = "DATASET_NOT_FOUND"
-			writeJSON(w, http.StatusNotFound, errorResponse{Error: errorBody{Code: code, Message: "Сначала загрузите набор данных", RequestID: requestID(r)}})
+			writeServiceError(w, r, &inventory.Error{Code: datasetNotFound})
 			return
 		}
 		warehouse := r.URL.Query().Get("warehouseId")

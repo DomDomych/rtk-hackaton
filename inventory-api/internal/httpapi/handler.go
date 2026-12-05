@@ -3,7 +3,6 @@ package httpapi
 import (
 	"bytes"
 	"context"
-	"log"
 	"net/http"
 	"strings"
 
@@ -15,8 +14,7 @@ func NewHandler(service *inventory.Service, probes ...func(context.Context) erro
 	health := func(w http.ResponseWriter, r *http.Request) {
 		if len(probes) != 0 {
 			if err := probes[0](r.Context()); err != nil {
-				log.Printf("request_id=%s error_code=DEPENDENCY_UNAVAILABLE error=%v", requestID(r), err)
-				writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: errorBody{Code: "DEPENDENCY_UNAVAILABLE", Message: "Хранилище недоступно", RequestID: requestID(r)}})
+				writeError(w, r, inventory.CodeDependencyUnavailable, "", err)
 				return
 			}
 		}
@@ -92,12 +90,7 @@ func jsonErrors(next http.Handler) http.Handler {
 						w.Header().Set("Allow", allow)
 					}
 				}
-				log.Printf("request_id=%s error_code=%s method=%s path=%q", requestID(r), code, r.Method, r.URL.Path)
-				writeJSON(w, status, errorResponse{Error: errorBody{
-					Code:      code,
-					Message:   message,
-					RequestID: requestID(r),
-				}})
+				writeServiceError(w, r, &inventory.Error{Code: code, Message: message})
 				return
 			}
 		}

@@ -2,6 +2,7 @@ package jobstore
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"time"
@@ -15,6 +16,73 @@ const pendingTTL = 2 * time.Hour
 const leaseTTL = 30 * time.Second
 
 type Store struct{ Client *redis.Client }
+
+var unlockSubmission = redis.NewScript(`
+if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end
+return 0
+`)
+
+func (s Store) Reuse(ctx context.Context, key string, submit func(context.Context) (jobs.State, error)) (jobs.State, error) {
+	key = "logistics:submission:" + key
+	lock, token := key+":lock", rand.Text()
+	for {
+		id, err := s.Client.Get(ctx, key).Result()
+		if err == nil {
+			state, err := s.Job(ctx, id)
+			if err == nil && (state.Status == jobs.Queued || state.Status == jobs.Running ||
+				(state.Status == jobs.Completed && (len(state.Plans) == 0 || time.Now().Before(state.Plans[0].ExpiresAt)))) {
+				return state, nil
+			}
+			if err != nil && !errors.Is(err, jobs.ErrJobNotFound) {
+				return jobs.State{}, err
+			}
+		} else if !errors.Is(err, redis.Nil) {
+			return jobs.State{}, jobs.ErrUnavailable
+		}
+
+		acquired, err := s.Client.SetNX(ctx, lock, token, 15*time.Second).Result()
+		if err != nil {
+			return jobs.State{}, jobs.ErrUnavailable
+		}
+		if acquired {
+			return s.submitLocked(ctx, key, lock, token, id, submit)
+		}
+		timer := time.NewTimer(25 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return jobs.State{}, jobs.ErrUnavailable
+		case <-timer.C:
+		}
+	}
+}
+
+func (s Store) submitLocked(ctx context.Context, key, lock, token, observed string, submit func(context.Context) (jobs.State, error)) (jobs.State, error) {
+	defer func() {
+		release, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+		defer cancel()
+		_ = unlockSubmission.Run(release, s.Client, []string{lock}, token).Err()
+	}()
+	id, err := s.Client.Get(ctx, key).Result()
+	if err != nil && !errors.Is(err, redis.Nil) {
+		return jobs.State{}, jobs.ErrUnavailable
+	}
+	if id != "" && id != observed {
+		return s.Job(ctx, id)
+	}
+	call, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	state, err := submit(call)
+	if err != nil {
+		return jobs.State{}, err
+	}
+	record, cancelRecord := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
+	defer cancelRecord()
+	if err := s.Client.Set(record, key, state.ID, pendingTTL).Err(); err != nil {
+		return jobs.State{}, jobs.ErrUnavailable
+	}
+	return state, nil
+}
 
 func (s Store) Create(ctx context.Context, state jobs.State) error {
 	raw, err := json.Marshal(state)

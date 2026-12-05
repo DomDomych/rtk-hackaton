@@ -32,7 +32,10 @@ const (
 	CodeShipmentsInTransit    = "SHIPMENTS_IN_TRANSIT"
 	CodeConflict              = "CONFLICT"
 	CodeInternal              = "INTERNAL"
+	CodeDependencyUnavailable = "DEPENDENCY_UNAVAILABLE"
 )
+
+var ErrDependencyUnavailable = errors.New("inventory storage unavailable")
 
 type Error struct {
 	Code    string
@@ -52,6 +55,9 @@ func CodeOf(err error) string {
 	if errors.As(err, &appErr) {
 		return appErr.Code
 	}
+	if errors.Is(err, ErrDependencyUnavailable) {
+		return CodeDependencyUnavailable
+	}
 	return CodeInternal
 }
 
@@ -59,6 +65,9 @@ func MessageOf(err error) string {
 	var appErr *Error
 	if errors.As(err, &appErr) {
 		return appErr.Message
+	}
+	if errors.Is(err, ErrDependencyUnavailable) {
+		return "Хранилище недоступно"
 	}
 	return "Внутренняя ошибка"
 }

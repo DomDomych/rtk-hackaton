@@ -348,7 +348,7 @@ func (b Backend) Execute(ctx context.Context, a assistant.Action, d assistant.Dr
 		}
 	case "plan_delivery":
 		base, path = b.Logistics, "/api/logistics/jobs"
-		body = map[string]any{"datasetId": d.DatasetID, "requestId": v["request"]}
+		body = map[string]any{"datasetId": d.DatasetID, "requestId": v["request"], "expectedVersion": d.Version}
 	case "dispatch_plan":
 		base, path = b.Logistics, "/api/logistics/plans/"+url.PathEscape(v["plan"])+"/dispatch?requestId="+url.QueryEscape(v["request"])
 		body = nil

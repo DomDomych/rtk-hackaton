@@ -7,8 +7,39 @@ import (
 )
 
 const maxStockQuantity = 1_000_000_000
+const maxImportStock = 10_000
+const maxImportRoutes = 10_000
+
+type MultiImportCounts struct {
+	Warehouses, Materials, Stock, Requests, Routes int
+}
+
+func (c MultiImportCounts) Validate() error {
+	for _, list := range []struct {
+		name         string
+		count, limit int
+	}{
+		{"warehouses", c.Warehouses, maxItemsPerList},
+		{"materials", c.Materials, maxItemsPerList},
+		{"stock", c.Stock, maxImportStock},
+		{"requests", c.Requests, maxItemsPerList},
+		{"routes", c.Routes, maxImportRoutes},
+	} {
+		if list.count > list.limit {
+			return validationErrorf("%s содержит больше %d записей", list.name, list.limit)
+		}
+	}
+	return nil
+}
 
 func (s *Service) MultiImport(input Dataset) (StateView, error) {
+	counts := MultiImportCounts{
+		Warehouses: len(input.Warehouses), Materials: len(input.Materials), Stock: len(input.Stock),
+		Requests: len(input.Requests), Routes: len(input.Routes),
+	}
+	if err := counts.Validate(); err != nil {
+		return StateView{}, err
+	}
 	var view StateView
 	_, err := s.write(func(tx *Tx) error {
 		dataset, err := buildDataset(input, s.newID(), tx.state.warehouses)
@@ -25,9 +56,6 @@ func buildDataset(input Dataset, id string, existing map[string]Warehouse) (Data
 	if len(input.Warehouses) == 0 && len(existing) == 0 {
 		return Dataset{}, validationError("warehouses не может быть пустым")
 	}
-	if len(input.Warehouses) > maxItemsPerList {
-		return Dataset{}, validationErrorf("warehouses содержит больше %d складов", maxItemsPerList)
-	}
 	warehouses := make(map[string]Warehouse, len(input.Warehouses))
 	for _, warehouse := range input.Warehouses {
 		if err := validateIdentifier("warehouses.id", warehouse.ID); err != nil {
@@ -42,9 +70,6 @@ func buildDataset(input Dataset, id string, existing map[string]Warehouse) (Data
 		warehouses[warehouse.ID] = Warehouse{ID: warehouse.ID, Name: strings.TrimSpace(warehouse.Name)}
 	}
 
-	if len(input.Materials) > maxItemsPerList {
-		return Dataset{}, validationError("materials содержит слишком много записей")
-	}
 	materials := make([]Material, 0, len(input.Materials))
 	materialCodes := make(map[string]bool, len(input.Materials))
 	for _, material := range input.Materials {

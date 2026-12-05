@@ -5,8 +5,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"regexp"
 	"strings"
@@ -34,6 +36,16 @@ func (r *capturedResponse) WriteHeader(status int) {
 }
 func (r *capturedResponse) Write(p []byte) (int, error) { r.WriteHeader(200); return r.body.Write(p) }
 
+func operationError(w http.ResponseWriter, r *http.Request, status int, code, message string) {
+	requestID := r.Header.Get("X-Request-ID")
+	log.Printf("request_id=%s error_code=%s method=%s path=%q", requestID, code, r.Method, r.URL.Path)
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]map[string]string{
+		"error": {"code": code, "message": message, "requestId": requestID},
+	})
+}
+
 func (s *Store) Idempotent(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := r.Header.Get("Idempotency-Key")
@@ -42,12 +54,17 @@ func (s *Store) Idempotent(next http.Handler) http.Handler {
 			return
 		}
 		if !operationID.MatchString(id) {
-			http.Error(w, "Invalid operation ID", 400)
+			operationError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "Некорректный идентификатор операции")
 			return
 		}
 		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 8<<20))
 		if err != nil {
-			http.Error(w, "Request body too large", 413)
+			var limit *http.MaxBytesError
+			if errors.As(err, &limit) {
+				operationError(w, r, http.StatusRequestEntityTooLarge, "PAYLOAD_TOO_LARGE", "Файл слишком большой")
+			} else {
+				operationError(w, r, http.StatusBadRequest, "INVALID_REQUEST", "Не удалось прочитать запрос")
+			}
 			return
 		}
 		digest := sha256.New()
@@ -66,6 +83,15 @@ func (s *Store) Idempotent(next http.Handler) http.Handler {
 			if err == nil {
 				if prior != fingerprint {
 					return errOperationConflict
+				}
+				if captured.status >= 400 {
+					var failure struct {
+						Error map[string]string `json:"error"`
+					}
+					if json.Unmarshal(raw, &failure) == nil && failure.Error != nil {
+						failure.Error["requestId"] = r.Header.Get("X-Request-ID")
+						return json.NewEncoder(&captured.body).Encode(failure)
+					}
 				}
 				_, _ = captured.body.Write(raw)
 				return nil
@@ -86,10 +112,10 @@ func (s *Store) Idempotent(next http.Handler) http.Handler {
 		})
 		switch {
 		case errors.Is(err, errOperationConflict):
-			http.Error(w, "Operation ID already used", 409)
+			operationError(w, r, http.StatusConflict, "CONFLICT", "Идентификатор уже использован для другой операции")
 			return
 		case err != nil && !errors.Is(err, errUpstreamFailure):
-			http.Error(w, "Inventory unavailable", 503)
+			operationError(w, r, http.StatusServiceUnavailable, "DEPENDENCY_UNAVAILABLE", "Хранилище недоступно")
 			return
 		}
 		for key, values := range captured.headers {
