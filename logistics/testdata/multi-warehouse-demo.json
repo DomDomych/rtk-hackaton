@@ -1,0 +1,22 @@
+{
+  "warehouses": [
+    {"id": "A", "name": "Склад назначения"},
+    {"id": "B", "name": "Склад терминалов"},
+    {"id": "C", "name": "Склад кабелей"},
+    {"id": "T", "name": "Транзитный склад"}
+  ],
+  "stock": [
+    {"warehouseId": "A", "sku": "CORD", "quantity": 2},
+    {"warehouseId": "B", "sku": "ONT", "quantity": 2},
+    {"warehouseId": "C", "sku": "CORD", "quantity": 2}
+  ],
+  "requests": [
+    {"id": "MA101", "warehouseId": "A", "priority": 1, "items": {"CORD": 4, "ONT": 2}}
+  ],
+  "routes": [
+    {"fromWarehouseId": "B", "toWarehouseId": "T", "costPerUnitKopecks": 30, "durationMinutes": 20},
+    {"fromWarehouseId": "T", "toWarehouseId": "A", "costPerUnitKopecks": 20, "durationMinutes": 20},
+    {"fromWarehouseId": "B", "toWarehouseId": "A", "costPerUnitKopecks": 120, "durationMinutes": 10},
+    {"fromWarehouseId": "C", "toWarehouseId": "A", "costPerUnitKopecks": 40, "durationMinutes": 15}
+  ]
+}

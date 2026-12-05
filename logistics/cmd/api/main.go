@@ -1,28 +1,49 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"rtk-hackaton/logistics/internal/httpapi"
+	"rtk-hackaton/logistics/internal/runtime"
 )
 
 func main() {
-	address := os.Getenv("HTTP_ADDR")
-	if address == "" {
-		address = ":8080"
+	if err := run(); err != nil {
+		log.Fatal(err)
 	}
+}
 
-	server := &http.Server{
-		Addr:              address,
-		Handler:           httpapi.NewHandler(),
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      20 * time.Second,
-		IdleTimeout:       60 * time.Second,
+func run() error {
+	deps, err := runtime.Open()
+	if err != nil {
+		return err
 	}
-	log.Printf("logistics-api listening on %s", address)
-	log.Fatal(server.ListenAndServe())
+	defer deps.Close()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	server := &http.Server{
+		Addr: runtime.Env("HTTP_ADDR", ":8080"), Handler: httpapi.NewHandler(deps.Service, deps.Store),
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 12 * time.Second, IdleTimeout: 60 * time.Second,
+	}
+	result := make(chan error, 1)
+	go func() { result <- server.ListenAndServe() }()
+	log.Printf("logistics-api listening on %s", server.Addr)
+	select {
+	case err = <-result:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case <-ctx.Done():
+		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return server.Shutdown(shutdown)
+	}
 }
