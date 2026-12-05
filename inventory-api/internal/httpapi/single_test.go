@@ -102,7 +102,7 @@ func TestPostgresDemoScenario(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state.Version != "2" || len(state.Stock) != 3 || state.Stock[2].SKU != "ONT" || state.Stock[2].Free() != 1 {
+	if len(state.Requests) != 4 || state.Requests[0].CreatedAt.IsZero() || state.Version != "2" || len(state.Stock) != 3 || state.Stock[2].SKU != "ONT" || state.Stock[2].Free() != 1 {
 		t.Fatalf("state did not persist: %+v", state)
 	}
 	service := inventory.NewService(inventory.NewPersistentStore(reopened))
@@ -178,6 +178,17 @@ func checkDemo(t *testing.T, handler http.Handler) {
 		t.Fatal(err)
 	}
 
+	firstImport := state.ImportReport
+	if firstImport == nil || !firstImport.Changed || firstImport.AddedRequests != 4 || firstImport.AddedWarehouses != 1 {
+		t.Fatalf("отчёт первого импорта: %+v", firstImport)
+	}
+	repeated := call(handler, "POST", "/import", data)
+	expectCode(t, repeated, 200)
+	again := decode[stateViewDTO](t, repeated)
+	if again.Version != state.Version || again.ImportReport == nil || again.ImportReport.Changed ||
+		len(again.ImportReport.SkippedRequestIDs) != 4 {
+		t.Fatalf("отчёт повторного импорта: %+v", again.ImportReport)
+	}
 	before := call(handler, "GET", "/export", nil)
 	expectCode(t, before, 200)
 	scoped := call(handler, "GET", "/export?warehouseId=default", nil)

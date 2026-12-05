@@ -113,6 +113,26 @@ func handleStockReceipt(service *inventory.Service) http.HandlerFunc {
 	}
 }
 
+func handleAddStockMaterial(service *inventory.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Name            string `json:"name"`
+			OnHand          int64  `json:"onHand"`
+			ExpectedVersion string `json:"expectedVersion"`
+		}
+		if err := decodeBody(w, r, 4096, &request); err != nil {
+			writeServiceError(w, r, err)
+			return
+		}
+		view, err := service.WithContext(r.Context()).AddStockMaterial(r.PathValue("warehouseId"), request.Name, request.OnHand, request.ExpectedVersion)
+		if err != nil {
+			writeServiceError(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, toStateView(view))
+	}
+}
+
 func handleSetStock(service *inventory.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var request setStockRequest
@@ -240,17 +260,17 @@ func handleMultiImport(service *inventory.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var request multiImportRequest
 		if err := decodeBody(w, r, importBodyLimit, &request); err != nil {
-			writeServiceError(w, r, err)
+			writeImportError(w, r, err)
 			return
 		}
 		dataset, err := request.dataset()
 		if err != nil {
-			writeServiceError(w, r, err)
+			writeImportError(w, r, err)
 			return
 		}
 		view, err := service.WithContext(r.Context()).MultiImport(dataset)
 		if err != nil {
-			writeServiceError(w, r, err)
+			writeImportError(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, toStateView(view))

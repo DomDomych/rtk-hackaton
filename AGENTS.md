@@ -65,6 +65,7 @@
 | `GET /warehouses` | — | `200 {warehouses}` |
 | `POST /warehouses` | `{name, expectedVersion}` | `201 {warehouse, version}` |
 | `POST /warehouses/{warehouseId}/stock-receipts` | `{items, expectedVersion}` | `200 StateView` после пополнения и распределения |
+| `POST /warehouses/{warehouseId}/stock` | `{name, onHand, expectedVersion}` | `201 StateView` после добавления остатка и создания материала при необходимости |
 | `PUT /warehouses/{warehouseId}/stock/{sku}` | `{onHand, expectedVersion}` | `200 StateView` после установки количества; ноль удаляет позицию |
 | `GET /materials` | — | `200 {materials}` |
 | `POST /materials` | `{name, expectedVersion}` | `201 StateView` |
@@ -76,7 +77,7 @@
 | `GET /shipments` | Необязательные `status` и `warehouseId` | `200 {shipments}` |
 | `POST /shipments/{shipmentId}/receive` | Пустое тело. Принимается вся партия | `200 {shipment, version}` при первом и повторном вызове |
 
-`StateView`: `datasetId, version, mode, warehouses, materials, requests, stock`. Поле `mode` сохраняется для совместимости форматов импорта и выгрузки; логика интерфейса от него не зависит. `RequestView`: `id, warehouseId, priority, status, items, shortages`. Статусы приложения: `waiting`, `reserved`, `waiting_delivery`, `cancelled`, `completed`. `StockItemView`: `warehouseId, sku, onHand, reserved, held, free`. `ItemQuantity`: `{sku, quantity}`. `Warehouse`: `{id, name}`. `Route`: `{fromWarehouseId, toWarehouseId, costPerUnitKopecks, durationMinutes}`. `ShipmentView`: `id, planId, requestId, fromWarehouseId, toWarehouseId, pathWarehouseIds, items, costKopecks, expectedArrivalAt, status`. Статусы перевозки: `in_transit` и `received`. Версия меняется при каждой записи, влияющей на планы. Первый импорт назначает `datasetId`. Следующие импорты добавляют данные, сохраняют действующие заявки, остатки и историю перевозок. `Material` содержит стабильный `sku` и название `name`, уникальное без учёта регистра.
+`StateView`: `datasetId, version, mode, warehouses, materials, requests, stock`. Поле `mode` сохраняется для совместимости форматов импорта и выгрузки; логика интерфейса от него не зависит. `RequestView`: `id, warehouseId, priority, status, items, shortages, createdAt`. У старых записей `createdAt` может отсутствовать. Ответ импорта дополнительно содержит `importReport` со счётчиками и пропущенными ID заявок. Статусы приложения: `waiting`, `reserved`, `waiting_delivery`, `cancelled`, `completed`. `StockItemView`: `warehouseId, sku, onHand, reserved, held, free`. `ItemQuantity`: `{sku, quantity}`. `Warehouse`: `{id, name}`. `Route`: `{fromWarehouseId, toWarehouseId, costPerUnitKopecks, durationMinutes}`. `ShipmentView`: `id, planId, requestId, fromWarehouseId, toWarehouseId, pathWarehouseIds, items, costKopecks, expectedArrivalAt, status`. Статусы перевозки: `in_transit` и `received`. Версия меняется при каждой записи, влияющей на планы. Первый импорт назначает `datasetId`. Следующие импорты добавляют данные, сохраняют действующие заявки, остатки и историю перевозок. `Material` содержит стабильный `sku` и название `name`, уникальное без учёта регистра.
 
 ### Logistics
 

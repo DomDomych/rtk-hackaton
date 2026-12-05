@@ -48,6 +48,7 @@ const (
 )
 
 type Request struct {
+	CreatedAt   time.Time `json:"createdAt,omitzero"`
 	ID          string
 	WarehouseID string
 	Priority    int32

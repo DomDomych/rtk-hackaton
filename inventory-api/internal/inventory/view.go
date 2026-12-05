@@ -1,16 +1,28 @@
 package inventory
 
+import "time"
+
+type ImportReport struct {
+	Changed           bool     `json:"changed"`
+	AddedRequests     int      `json:"addedRequests"`
+	AddedWarehouses   int      `json:"addedWarehouses"`
+	SkippedRequestIDs []string `json:"skippedRequestIds"`
+	SkippedStockRows  int      `json:"skippedStockRows"`
+}
+
 type StateView struct {
-	Materials  []Material
-	DatasetID  string
-	Version    string
-	Mode       string
-	Warehouses []Warehouse
-	Requests   []RequestView
-	Stock      []StockItem
+	ImportReport *ImportReport
+	Materials    []Material
+	DatasetID    string
+	Version      string
+	Mode         string
+	Warehouses   []Warehouse
+	Requests     []RequestView
+	Stock        []StockItem
 }
 
 type RequestView struct {
+	CreatedAt   time.Time
 	ID          string
 	WarehouseID string
 	Priority    int32
@@ -25,6 +37,7 @@ func (tx *Tx) StateView() StateView {
 	for _, request := range requests {
 		views = append(views, RequestView{
 			ID:          request.ID,
+			CreatedAt:   request.CreatedAt,
 			WarehouseID: request.WarehouseID,
 			Priority:    request.Priority,
 			Status:      request.Status,

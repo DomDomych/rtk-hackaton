@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Alert, Button, ConfigProvider, Layout, Menu, Spin } from 'antd';
-import { AppstoreOutlined, ApartmentOutlined, DatabaseOutlined, PlusOutlined, ReloadOutlined } from '@ant-design/icons';
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
+import { Alert, Button, ConfigProvider, Layout, Menu, Spin, theme } from 'antd';
+import { AppstoreOutlined, ApartmentOutlined, DatabaseOutlined, MoonOutlined, PlusOutlined, ReloadOutlined, SunOutlined } from '@ant-design/icons';
+import ruRU from 'antd/locale/ru_RU';
+import dayjs from 'dayjs';
+import 'dayjs/locale/ru';
 import type { StateDto } from './types';
 import { api } from './api/http';
 import { RequestsPage } from './pages/RequestsPage';
@@ -8,8 +11,34 @@ import { MaterialsPage } from './pages/MaterialsPage';
 import { WarehousePage } from './pages/WarehousePage';
 
 const { Header, Sider, Content } = Layout;
+const themeKey = 'xstack:theme';
+dayjs.locale('ru');
+
+function preferredTheme(): boolean {
+  const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+  try {
+    const saved = localStorage.getItem(themeKey);
+    return saved === 'dark' || (saved !== 'light' && systemDark);
+  } catch {
+    return systemDark;
+  }
+}
 
 export default function App() {
+  const [dark, setDark] = useState(preferredTheme);
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  }, [dark]);
+
+  function toggleTheme() {
+    setDark(!dark);
+    try {
+      localStorage.setItem(themeKey, dark ? 'light' : 'dark');
+    } catch {
+      return;
+    }
+  }
+
   const [state, setState] = useState<StateDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -24,8 +53,36 @@ export default function App() {
   }, []);
   useEffect(() => { void reload(); }, [reload]);
 
-  return <ConfigProvider theme={{ token: { colorPrimary: '#7700ff', colorInfo: '#7700ff', colorText: '#101828', colorBgLayout: '#f5f5f7', borderRadius: 12, fontFamily: '-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif' }, components: { Layout: { siderBg: '#ffffff', headerBg: '#ffffff' }, Menu: { itemBg: '#ffffff', itemSelectedBg: '#f3eaff', itemSelectedColor: '#6600e0', itemColor: '#475467' } } }}>
-    <Layout className="app-layout"><Header className="topbar"><div className="topbar-identity"><span className="brand-mark" aria-hidden="true"><i /><i /></span><div className="product-name"><strong>XStack</strong><span>Материалы и заявки</span></div></div><div className="topbar-system"><span className="status-dot" />Складская диспетчерская</div></Header>
+  const accent = dark ? '#9c6df1' : '#7700ff';
+  return <ConfigProvider locale={ruRU} theme={{
+    algorithm: dark ? theme.darkAlgorithm : theme.defaultAlgorithm,
+    token: {
+      colorPrimary: dark ? '#834be0' : accent,
+      colorInfo: accent,
+      colorLink: dark ? '#bd9bff' : '#6600e0',
+      colorText: dark ? '#f0edf7' : '#101828',
+      ...(dark ? { colorTextSecondary: '#c1b9cc', colorTextPlaceholder: '#a69cb6' } : {}),
+      colorBgLayout: dark ? '#15131b' : '#f5f5f7',
+      colorBgContainer: dark ? '#201c28' : '#ffffff',
+      colorBgElevated: dark ? '#282333' : '#ffffff',
+      borderRadius: 12,
+      fontFamily: '-apple-system, BlinkMacSystemFont, Segoe UI, sans-serif',
+    },
+    components: {
+      Layout: { siderBg: dark ? '#1b1822' : '#ffffff', headerBg: dark ? '#1b1822' : '#ffffff' },
+      Menu: {
+        itemBg: dark ? '#1b1822' : '#ffffff',
+        itemSelectedBg: dark ? '#35254e' : '#f3eaff',
+        itemSelectedColor: dark ? '#d9c1ff' : '#6600e0',
+        itemColor: dark ? '#c1b9cc' : '#475467',
+      },
+    },
+  }}>
+    <Layout className="app-layout"><Header className="topbar"><div className="topbar-identity"><span className="brand-mark" aria-hidden="true"><i /><i /></span><div className="product-name"><strong>XStack</strong><span>Материалы и заявки</span></div></div><div className="topbar-actions"><div className="topbar-system"><span className="status-dot" />Складская диспетчерская</div>
+      <Button type="text" shape="circle" aria-pressed={dark} aria-label="Тёмная тема"
+        title={dark ? 'Включить светлую тему' : 'Включить тёмную тему'}
+        icon={dark ? <SunOutlined /> : <MoonOutlined />} onClick={toggleTheme} />
+      </div></Header>
       <Layout className="workspace-layout"><Sider className="sidebar" width={244} breakpoint="lg" collapsedWidth="0" theme="light" collapsed={navCollapsed} onBreakpoint={setNavCollapsed} onCollapse={setNavCollapsed}><div className="nav-caption">РАБОЧЕЕ ПРОСТРАНСТВО</div><Menu mode="inline" selectedKeys={[page]} onClick={event => { if (event.key === 'create') { setCreateOpen(true); setPage('requests'); } else setPage(event.key); if (window.innerWidth < 992) setNavCollapsed(true); }} items={[
       { key: 'requests', icon: <AppstoreOutlined />, label: 'Заявки' },
       { key: 'create', icon: <PlusOutlined />, label: 'Создать заявку' },

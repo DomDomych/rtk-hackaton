@@ -13,7 +13,7 @@ import (
 func handleImport(service *inventory.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if err := requireJSON(r); err != nil {
-			writeServiceError(w, r, err)
+			writeImportError(w, r, err)
 			return
 		}
 		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 2<<20))
@@ -28,18 +28,12 @@ func handleImport(service *inventory.Service) http.HandlerFunc {
 		}
 		dataset, err := fileformat.Parse(raw)
 		if err != nil {
-			detail := []rune(err.Error())
-			if len(detail) > 250 {
-				detail = append(detail[:250], '…')
-			}
-			writeJSON(w, http.StatusUnprocessableEntity, errorResponse{Error: errorBody{
-				Code: inventory.CodeValidationFailed, Message: string(detail), RequestID: requestID(r),
-			}})
+			writeImportError(w, r, &inventory.Error{Code: inventory.CodeValidationFailed, Message: err.Error()})
 			return
 		}
 		view, err := service.WithContext(r.Context()).ImportSingle(dataset)
 		if err != nil {
-			writeServiceError(w, r, err)
+			writeImportError(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, toStateView(view))

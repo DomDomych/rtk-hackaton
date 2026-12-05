@@ -1,8 +1,9 @@
 import { useRef, useState } from 'react';
-import { Alert, Button, Card, Checkbox, Col, Input, Row, Select, Space, Spin, Statistic, Table, Tag, Typography, message } from 'antd';
+import { Alert, Button, Card, Checkbox, Col, DatePicker, Input, Row, Select, Space, Spin, Statistic, Table, Tag, Typography, message } from 'antd';
 import { DownloadOutlined, FileAddOutlined, PlusOutlined } from '@ant-design/icons';
+import dayjs, { type Dayjs } from 'dayjs';
 import type { ColumnsType } from 'antd/es/table';
-import type { DispatcherApi, RequestDto, RequestInput, RequestStatus, StateDto } from '../types';
+import type { DispatcherApi, ImportReport, RequestDto, RequestInput, RequestStatus, StateDto } from '../types';
 import { MaterialList } from '../components/MaterialList';
 import { RequestDetail } from '../components/RequestDetail';
 import { RequestForm } from '../components/RequestForm';
@@ -20,12 +21,14 @@ export function RequestsPage({ api, state, setState, loading, setLoading, reload
   api: DispatcherApi; state: StateDto | null; setState: (state: StateDto) => void; loading: boolean;
   setLoading: (value: boolean) => void; reload: () => Promise<void>; createOpen: boolean; setCreateOpen: (value: boolean) => void;
 }) {
+  const [importReport, setImportReport] = useState<ImportReport>();
   const [filename, setFilename] = useState('Рабочий набор');
   const [error, setError] = useState('');
   const [status, setStatus] = useState<RequestStatus>();
   const [material, setMaterial] = useState<string>();
   const [warehouseId, setWarehouseId] = useState<string>();
   const [priority, setPriority] = useState<number>();
+  const [createdRange, setCreatedRange] = useState<[Dayjs | null, Dayjs | null] | null>(null);
   const [query, setQuery] = useState('');
   const [shortage, setShortage] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -39,25 +42,31 @@ export function RequestsPage({ api, state, setState, loading, setLoading, reload
   const resultURL = officialWarehouse ? '/api/inventory/export?warehouseId=default' : '/api/inventory/export';
   const selected = source.find(request => request.id === selectedId);
   const count = (value: RequestStatus) => source.filter(request => request.status === value).length;
+  const from = createdRange?.[0]?.startOf('day').valueOf() ?? -Infinity;
+  const until = createdRange?.[1]?.add(1, 'day').startOf('day').valueOf() ?? Infinity;
+  const filterDate = from !== -Infinity || until !== Infinity;
   const requests = source.filter(request =>
     request.id.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()) &&
     (!status || request.status === status) &&
     (!warehouseId || request.warehouseId === warehouseId) &&
     (!material || Object.hasOwn(request.items, material)) &&
     (priority === undefined || request.priority === priority) &&
-    (!shortage || missing(request) > 0));
+    (!shortage || missing(request) > 0) &&
+    (!filterDate || (request.createdAt && Date.parse(request.createdAt) >= from && Date.parse(request.createdAt) < until)));
 
   function resetFilters() {
     setStatus(undefined);
     setMaterial(undefined);
     setWarehouseId(undefined);
     setPriority(undefined);
+    setCreatedRange(null);
     setQuery('');
     setShortage(false);
   }
 
   async function importFile(file: File) {
     setError('');
+    setImportReport(undefined);
     setLoading(true);
     try {
       let multi = false;
@@ -66,9 +75,10 @@ export function RequestsPage({ api, state, setState, loading, setLoading, reload
       } catch {
         multi = false;
       }
-      setState(await api.importFile(file, multi));
+      const updated = await api.importFile(file, multi);
+      setState(updated);
       setFilename(file.name);
-      messages.success('Импорт завершён. Существующие данные сохранены');
+      setImportReport(updated.importReport);
     } catch (failure) {
       setError((failure as Error).message);
     } finally {
@@ -98,6 +108,11 @@ export function RequestsPage({ api, state, setState, loading, setLoading, reload
   const columns: ColumnsType<RequestDto> = [
     { title: 'Заявка', dataIndex: 'id', sorter: (a, b) => compare(a.id, b.id),
       render: (id: string) => <button className="link-button" onClick={() => setSelectedId(id)}>{id}</button> },
+    { title: 'Создана', dataIndex: 'createdAt', width: 116,
+      sorter: (a, b) => (a.createdAt ? Date.parse(a.createdAt) : -Infinity) - (b.createdAt ? Date.parse(b.createdAt) : -Infinity) || 0,
+      render: (value?: string) => value
+        ? <time className="request-date" dateTime={value} title={dayjs(value).format('DD.MM.YYYY HH:mm')}>{dayjs(value).format('DD.MM.YYYY')}</time>
+        : <span className="muted" title="Дата создания неизвестна">—</span> },
     { title: 'Склад', dataIndex: 'warehouseId', sorter: (a, b) => compare(warehouseName(a.warehouseId), warehouseName(b.warehouseId)), render: warehouseName },
     { title: 'Приоритет', dataIndex: 'priority', sorter: (a, b) => a.priority - b.priority },
     { title: 'Материалы', render: (_, request) => <MaterialList names={names} items={request.items} /> },
@@ -111,6 +126,18 @@ export function RequestsPage({ api, state, setState, loading, setLoading, reload
     <div className="page-heading"><div>
       <Title level={2}>Заявки</Title><Text type="secondary">Резервирование, перевозки и приёмка материалов</Text>
     </div>{state?.loaded && <Tag className="mode-tag">Складов {state.warehouses.length}</Tag>}</div>
+    {importReport && <Alert className="notice" showIcon closable onClose={() => setImportReport(undefined)}
+      type={importReport.skippedRequestIds.length || !importReport.changed ? 'warning' : 'success'}
+      message={importReport.changed
+        ? `Импорт завершён. Добавлено заявок: ${importReport.addedRequests}, складов: ${importReport.addedWarehouses}`
+        : 'Импорт завершён без изменений'}
+      description={<>
+        {importReport.skippedRequestIds.length > 0 && <div>
+          Пропущено заявок с существующим ID: {importReport.skippedRequestIds.length}.
+          <div className="import-skipped">{importReport.skippedRequestIds.join(', ')}</div>
+        </div>}
+        {importReport.skippedStockRows > 0 && <div>Сохранены остатки на существующих складах. Пропущено строк: {importReport.skippedStockRows}.</div>}
+      </>} />}
     {error && <Alert className="notice" type="error" showIcon message={error}
       action={<Button size="small" onClick={() => void reload()}>Обновить</Button>} />}
     <Card className="toolbar-card"><div className="toolbar">
@@ -150,12 +177,15 @@ export function RequestsPage({ api, state, setState, loading, setLoading, reload
               onChange={setMaterial} options={state.materials.map(({ sku, name }) => ({ value: sku, label: name }))} />
             <Select aria-label="Приоритет" placeholder="Все приоритеты" allowClear value={priority} onChange={setPriority}
               options={[...new Set(source.map(request => request.priority))].sort((a, b) => a - b).map(value => ({ value, label: String(value) }))} />
+            <DatePicker.RangePicker className="request-date-filter" value={createdRange} onChange={setCreatedRange}
+              id={{ start: 'request-created-from', end: 'request-created-to' }}
+              placeholder={['Создана с', 'Создана по']} format="DD.MM.YYYY" allowEmpty={[true, true]} />
             <Checkbox checked={shortage} onChange={event => setShortage(event.target.checked)}>С дефицитом</Checkbox>
             <Button type="link" size="small" onClick={resetFilters}>Сбросить</Button>
           </div>
           <Spin spinning={loading}><Table rowKey="id" size="small" columns={columns} dataSource={requests}
             pagination={{ pageSize: 8, showSizeChanger: false, hideOnSinglePage: true }}
-            scroll={{ x: 620 }} locale={{ emptyText: 'Заявок по фильтрам нет' }} /></Spin>
+            scroll={{ x: 740 }} locale={{ emptyText: 'Заявок по фильтрам нет' }} /></Spin>
         </Card>
         <StockOverview state={state} names={names} />
       </div>

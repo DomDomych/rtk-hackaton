@@ -3,15 +3,15 @@ package inventory
 import (
 	"fmt"
 	"strings"
+	"time"
 )
 
-func (tx *Tx) mergeDataset(dataset Dataset) (StateView, error) {
+func (tx *Tx) mergeDataset(dataset Dataset, importedAt time.Time) (StateView, error) {
 	if tx.DatasetID() == "" {
 		tx.SetDatasetID(dataset.ID)
 		tx.setMode(dataset.Mode)
-	} else if dataset.Mode == ModeMulti {
-		tx.setMode(ModeMulti)
 	}
+	report := ImportReport{SkippedRequestIDs: []string{}}
 
 	warehouseIDs := make(map[string]string, len(dataset.Warehouses))
 	addedWarehouses := make(map[string]bool)
@@ -24,12 +24,13 @@ func (tx *Tx) mergeDataset(dataset Dataset) (StateView, error) {
 			warehouseIDs[warehouse.ID] = id
 			continue
 		}
-		if tx.Mode() == ModeSingle && warehouse.ID == DefaultWarehouse && len(tx.state.warehouses) != 0 {
+		if warehouse.ID != DefaultWarehouse || len(tx.state.warehouses) != 0 {
 			tx.setMode(ModeMulti)
 		}
 		tx.PutWarehouse(warehouse)
 		warehouseIDs[warehouse.ID] = warehouse.ID
 		addedWarehouses[warehouse.ID] = true
+		report.AddedWarehouses++
 	}
 
 	warehouseID := func(id string) string {
@@ -62,6 +63,7 @@ func (tx *Tx) mergeDataset(dataset Dataset) (StateView, error) {
 	for _, item := range dataset.Stock {
 		item.WarehouseID = warehouseID(item.WarehouseID)
 		if !addedWarehouses[item.WarehouseID] {
+			report.SkippedStockRows++
 			continue
 		}
 		item.SKU = materialID(item.SKU)
@@ -74,6 +76,7 @@ func (tx *Tx) mergeDataset(dataset Dataset) (StateView, error) {
 	}
 	for _, request := range dataset.Requests {
 		if _, exists := tx.Request(request.ID); exists {
+			report.SkippedRequestIDs = append(report.SkippedRequestIDs, request.ID)
 			continue
 		}
 		request.WarehouseID = warehouseID(request.WarehouseID)
@@ -87,8 +90,12 @@ func (tx *Tx) mergeDataset(dataset Dataset) (StateView, error) {
 			unique[sku] = true
 			request.Items[index].SKU = sku
 		}
+		if request.CreatedAt.IsZero() {
+			request.CreatedAt = importedAt
+		}
 		request.Status = StatusWaiting
 		tx.SetRequest(request)
+		report.AddedRequests++
 	}
 	for _, route := range dataset.Routes {
 		route.FromWarehouseID = warehouseID(route.FromWarehouseID)
@@ -97,11 +104,14 @@ func (tx *Tx) mergeDataset(dataset Dataset) (StateView, error) {
 			tx.PutRoute(route)
 		}
 	}
-	if len(tx.undo) != 0 {
+	report.Changed = len(tx.undo) != 0
+	if report.Changed {
 		tx.BumpVersion()
 		tx.allocate()
 	}
-	return tx.StateView(), nil
+	view := tx.StateView()
+	view.ImportReport = &report
+	return view, nil
 }
 
 func (tx *Tx) setMode(mode string) {

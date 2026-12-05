@@ -17,6 +17,7 @@ const (
 )
 
 var statusByCode = map[string]int{
+	inventory.CodeStockExists:           http.StatusConflict,
 	inventory.CodeRouteExists:           http.StatusConflict,
 	inventory.CodeRequestExists:         http.StatusConflict,
 	inventory.CodeInvalidRequest:        http.StatusBadRequest,
@@ -45,6 +46,7 @@ var statusByCode = map[string]int{
 }
 
 var messageByCode = map[string]string{
+	inventory.CodeStockExists:           "Материал уже есть на складе. Измените его остаток в таблице",
 	inventory.CodeRouteExists:           "Маршрут между этими складами уже существует",
 	inventory.CodeRequestExists:         "Заявка с таким номером уже существует",
 	inventory.CodeMaterialExists:        "Материал с таким названием уже есть в реестре",
@@ -124,6 +126,21 @@ func writeServiceError(w http.ResponseWriter, r *http.Request, err error) {
 		Message:   message,
 		RequestID: requestID(r),
 	}})
+}
+
+func writeImportError(w http.ResponseWriter, r *http.Request, err error) {
+	var failure *inventory.Error
+	if errors.As(err, &failure) && (failure.Code == inventory.CodeValidationFailed || failure.Code == inventory.CodeInvalidRequest) {
+		detail := []rune(failure.Message)
+		if len(detail) > 250 {
+			detail = append(detail[:250], '…')
+		}
+		writeJSON(w, statusByCode[failure.Code], errorResponse{Error: errorBody{
+			Code: failure.Code, Message: string(detail), RequestID: requestID(r),
+		}})
+		return
+	}
+	writeServiceError(w, r, err)
 }
 
 func requestID(r *http.Request) string {

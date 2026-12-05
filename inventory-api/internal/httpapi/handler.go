@@ -36,6 +36,7 @@ func NewHandler(service *inventory.Service, probes ...func(context.Context) erro
 	mux.HandleFunc("GET /api/inventory/warehouses", handleWarehouses(service))
 	mux.HandleFunc("POST /api/inventory/warehouses", handleCreateWarehouse(service))
 	mux.HandleFunc("POST /api/inventory/warehouses/{warehouseId}/stock-receipts", handleStockReceipt(service))
+	mux.HandleFunc("POST /api/inventory/warehouses/{warehouseId}/stock", handleAddStockMaterial(service))
 	mux.HandleFunc("PUT /api/inventory/warehouses/{warehouseId}/stock/{sku}", handleSetStock(service))
 	mux.HandleFunc("GET /api/inventory/routes", handleRoutes(service))
 	mux.HandleFunc("PUT /api/inventory/routes/{fromId}/{toId}", handlePutRoute(service))

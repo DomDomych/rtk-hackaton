@@ -46,6 +46,7 @@ type itemDTO struct {
 }
 
 type requestDTO struct {
+	CreatedAt   time.Time `json:"createdAt,omitzero"`
 	ID          string    `json:"id"`
 	WarehouseID string    `json:"warehouseId"`
 	Priority    int32     `json:"priority"`
@@ -64,13 +65,14 @@ type stockDTO struct {
 }
 
 type stateViewDTO struct {
-	Materials  []inventory.Material `json:"materials"`
-	DatasetID  string               `json:"datasetId"`
-	Version    string               `json:"version"`
-	Mode       string               `json:"mode"`
-	Warehouses []warehouseDTO       `json:"warehouses"`
-	Requests   []requestDTO         `json:"requests"`
-	Stock      []stockDTO           `json:"stock"`
+	ImportReport *inventory.ImportReport `json:"importReport,omitempty"`
+	Materials    []inventory.Material    `json:"materials"`
+	DatasetID    string                  `json:"datasetId"`
+	Version      string                  `json:"version"`
+	Mode         string                  `json:"mode"`
+	Warehouses   []warehouseDTO          `json:"warehouses"`
+	Requests     []requestDTO            `json:"requests"`
+	Stock        []stockDTO              `json:"stock"`
 }
 
 type routeDTO struct {
@@ -165,6 +167,7 @@ type importStock struct {
 }
 
 type importRequest struct {
+	CreatedAt   time.Time       `json:"createdAt,omitzero"`
 	Status      string          `json:"status"`
 	Shortages   []itemDTO       `json:"shortages"`
 	ID          string          `json:"id"`
@@ -195,13 +198,14 @@ func fromItemDTOs(items []itemDTO) []inventory.ItemQuantity {
 
 func toStateView(view inventory.StateView) stateViewDTO {
 	result := stateViewDTO{
-		Materials:  view.Materials,
-		DatasetID:  view.DatasetID,
-		Version:    view.Version,
-		Mode:       view.Mode,
-		Warehouses: make([]warehouseDTO, 0, len(view.Warehouses)),
-		Requests:   make([]requestDTO, 0, len(view.Requests)),
-		Stock:      make([]stockDTO, 0, len(view.Stock)),
+		ImportReport: view.ImportReport,
+		Materials:    view.Materials,
+		DatasetID:    view.DatasetID,
+		Version:      view.Version,
+		Mode:         view.Mode,
+		Warehouses:   make([]warehouseDTO, 0, len(view.Warehouses)),
+		Requests:     make([]requestDTO, 0, len(view.Requests)),
+		Stock:        make([]stockDTO, 0, len(view.Stock)),
 	}
 	for _, warehouse := range view.Warehouses {
 		result.Warehouses = append(result.Warehouses, toWarehouseDTO(warehouse))
@@ -209,6 +213,7 @@ func toStateView(view inventory.StateView) stateViewDTO {
 	for _, request := range view.Requests {
 		result.Requests = append(result.Requests, requestDTO{
 			ID:          request.ID,
+			CreatedAt:   request.CreatedAt,
 			WarehouseID: request.WarehouseID,
 			Priority:    request.Priority,
 			Status:      string(request.Status),
@@ -293,6 +298,7 @@ func (request multiImportRequest) dataset() (inventory.Dataset, error) {
 		}
 		dataset.Requests = append(dataset.Requests, inventory.Request{
 			ID:          entry.ID,
+			CreatedAt:   entry.CreatedAt,
 			WarehouseID: entry.WarehouseID,
 			Priority:    entry.Priority,
 			Status:      inventory.StatusWaiting,

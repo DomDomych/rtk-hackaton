@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Alert, Button, Card, Drawer, Empty, Modal, Space, Tag, Typography, message } from 'antd';
 import type { DispatcherApi, Plan, PlanningJob, RequestDto, Shipment, StateDto } from '../types';
+import dayjs from 'dayjs';
 import { MaterialList } from './MaterialList';
 
 const { Text } = Typography;
@@ -145,7 +146,9 @@ export function RequestDetail({ request, state, api, onClose, setState, reload }
   const materialNames = new Map(state?.materials.map(({ sku, name }) => [sku, name]));
 
   return <Drawer title={request ? `Заявка ${request.id}` : ''} open={!!request} onClose={onClose} width="min(760px, 100vw)" destroyOnClose>{holder}{modalHolder}{request && <div className="request-detail">
-    <div className="request-detail-intro"><Tag color={request.status === 'completed' ? 'success' : request.status === 'cancelled' ? 'default' : request.status === 'reserved' ? 'cyan' : 'orange'}>{statusNames[request.status]}</Tag><Text type="secondary">Приоритет {request.priority} · {warehouseName(request.warehouseId)}</Text></div>
+    <div className="request-detail-intro"><Tag color={request.status === 'completed' ? 'success' : request.status === 'cancelled' ? 'default' : request.status === 'reserved' ? 'cyan' : 'orange'}>{statusNames[request.status]}</Tag><Text type="secondary">Приоритет {request.priority} · {warehouseName(request.warehouseId)}</Text>
+      {request.createdAt && <Text type="secondary">Создана <time dateTime={request.createdAt}>{dayjs(request.createdAt).format('DD.MM.YYYY HH:mm')}</time></Text>}
+    </div>
     {error && <Alert showIcon type="error" className="notice" message={error} />}
     <Card size="small" title="Материалы заявки"><div className="request-detail-grid"><div><Text type="secondary">Нужно</Text><MaterialList showSKU names={materialNames} items={request.items} /></div><div><Text type="secondary">Не хватает</Text><MaterialList showSKU names={materialNames} items={request.shortages} deficit empty="Всё собрано" /></div></div></Card>
     <Space wrap className="request-actions">

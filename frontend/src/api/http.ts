@@ -29,13 +29,15 @@ async function call(path: string, init?: RequestInit): Promise<Response> {
       SHIPMENTS_IN_TRANSIT: 'Сначала примите грузы в пути', PLAN_EXPIRED: 'Срок действия плана истёк',
       PAYLOAD_TOO_LARGE: 'Файл слишком большой', BODY_TOO_LARGE: 'Запрос слишком большой', METHOD_NOT_ALLOWED: 'Действие не поддерживается',
       NOT_FOUND: 'Адрес не найден', ROUTE_NOT_FOUND: 'Маршрут не найден', ROUTE_EXISTS: 'Маршрут между этими складами уже существует', REQUEST_EXISTS: 'Заявка с таким номером уже существует', SHIPMENT_NOT_FOUND: 'Перевозка не найдена',
-      WAREHOUSE_EXISTS: 'Склад с таким названием уже существует', MATERIAL_EXISTS: 'Материал с таким названием уже есть в реестре', MATERIAL_NOT_FOUND: 'Материал не найден в реестре', MATERIAL_IN_USE: 'Материал используется в остатках, заявках или перевозках', UNSUPPORTED_MEDIA_TYPE: 'Выберите файл JSON', INVALID_PLAN: 'План нельзя отправить', REQUEST_NOT_WAITING: 'Заявка больше не ожидает материалы',
+      WAREHOUSE_EXISTS: 'Склад с таким названием уже существует', MATERIAL_EXISTS: 'Материал с таким названием уже есть в реестре', MATERIAL_NOT_FOUND: 'Материал не найден в реестре', MATERIAL_IN_USE: 'Материал используется в остатках, заявках или перевозках', STOCK_EXISTS: 'Материал уже есть на складе. Измените его остаток в таблице', UNSUPPORTED_MEDIA_TYPE: 'Выберите файл JSON', INVALID_PLAN: 'План нельзя отправить', REQUEST_NOT_WAITING: 'Заявка больше не ожидает материалы',
       CONFLICT: 'Действие противоречит текущему состоянию', QUEUE_FULL: 'Очередь расчётов заполнена', JOB_NOT_FOUND: 'Расчёт не найден',
       INVENTORY_NOT_FOUND: 'Набор данных или заявка не найдены', INVALID_SNAPSHOT: 'Не удалось рассчитать план для этих данных',
       DEPENDENCY_UNAVAILABLE: 'Сервис временно недоступен', UPSTREAM_UNAVAILABLE: 'Сервис временно недоступен', GATEWAY_UNAVAILABLE: 'Сервис временно недоступен',
     };
     const code = body?.error?.code || 'HTTP_ERROR';
-    const error = new Error((code === 'VALIDATION_FAILED' && path === `${inventory}/import` && body?.error?.message) || messages[code] || (response.status >= 500 ? 'Ошибка сервера. Повторите позже' : 'Не удалось выполнить действие')) as ApiError;
+    const importing = path === `${inventory}/import` || path === `${inventory}/multi/import`;
+    const detail = importing && (code === 'VALIDATION_FAILED' || code === 'INVALID_REQUEST') ? body?.error?.message : undefined;
+    const error = new Error(detail || messages[code] || (response.status >= 500 ? 'Ошибка сервера. Повторите позже' : 'Не удалось выполнить действие')) as ApiError;
     error.status = response.status;
     error.code = code;
     error.requestId = body?.error?.requestId;
@@ -63,6 +65,9 @@ export class HttpApi implements DispatcherApi {
   async getWarehouses() { return ((await (await call(`${inventory}/warehouses`)).json()) as { warehouses: Warehouse[] }).warehouses; }
   async createWarehouse(name: string, version: string) { await call(`${inventory}/warehouses`, json({ name, expectedVersion: version })); }
   async receiveStock(warehouseId: string, items: ItemQuantity[], version: string) { return stateView(await (await call(`${inventory}/warehouses/${id(warehouseId)}/stock-receipts`, json({ items, expectedVersion: version }))).json()); }
+  async addStockMaterial(warehouseId: string, name: string, onHand: number, version: string) {
+    return stateView(await (await call(`${inventory}/warehouses/${id(warehouseId)}/stock`, json({ name, onHand, expectedVersion: version }))).json());
+  }
   async setStock(warehouseId: string, sku: string, onHand: number, version: string) { return stateView(await (await call(`${inventory}/warehouses/${id(warehouseId)}/stock/${id(sku)}`, { ...json({ onHand, expectedVersion: version }), method: 'PUT' })).json()); }
   async createMaterial(name: string, version: string) {
     return stateView(await (await call(`${inventory}/materials`, json({ name, expectedVersion: version }))).json());

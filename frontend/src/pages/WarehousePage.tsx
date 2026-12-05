@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Card, Col, Form, Input, InputNumber, Modal, Row, Select, Space, Table, Tag, Typography } from 'antd';
+import { Alert, AutoComplete, Button, Card, Col, Form, Input, InputNumber, Modal, Row, Select, Space, Table, Typography } from 'antd';
 import type { DispatcherApi, Route, StateDto, StockItem } from '../types';
 
 type Edit =
@@ -9,7 +9,7 @@ type Edit =
   | { kind: 'route'; route?: Route }
   | { kind: 'remove-route'; route: Route };
 
-type Fields = Route & { name: string; sku: string; onHand: number };
+type Fields = Route & { name: string; onHand: number };
 const required = [{ required: true, message: 'Заполните поле' }];
 const routeTitle = (edit: Edit) => {
   switch (edit.kind) {
@@ -40,7 +40,7 @@ export function WarehousePage({ api, state, setState, reload }: {
   const stock = state?.stock.filter(item => item.warehouseId === selected?.id) ?? [];
   const present = new Set(stock.map(item => item.sku));
   const stockOptions = materials.filter(material => !present.has(material.sku))
-    .map(({ sku, name }) => ({ value: sku, label: name }));
+    .map(({ name }) => ({ value: name }));
   const describeRoute = (route: Route) => [route.fromWarehouseId, route.toWarehouseId]
     .map(id => warehouses.find(item => item.id === id)?.name ?? id).join(' → ');
 
@@ -55,7 +55,7 @@ export function WarehousePage({ api, state, setState, reload }: {
   function open(next: Edit) {
     setError('');
     form.setFieldsValue({
-      name: '', sku: next.kind === 'stock' ? next.item?.sku : undefined,
+      name: '',
       onHand: next.kind === 'stock' ? next.item?.onHand ?? 1 : undefined,
       fromWarehouseId: next.kind === 'route' ? next.route?.fromWarehouseId : undefined,
       toWarehouseId: next.kind === 'route' ? next.route?.toWarehouseId : undefined,
@@ -75,7 +75,10 @@ export function WarehousePage({ api, state, setState, reload }: {
         await api.createWarehouse(values.name.trim(), version);
         await reload();
       } else if (edit.kind === 'stock' && selected && values) {
-        setState(await api.setStock(selected.id, values.sku, values.onHand, version));
+        const updated = edit.item
+          ? await api.setStock(selected.id, edit.item.sku, values.onHand, version)
+          : await api.addStockMaterial(selected.id, values.name.trim(), values.onHand, version);
+        setState(updated);
       } else if (edit.kind === 'remove-stock' && selected) {
         setState(await api.setStock(selected.id, edit.item.sku, 0, version));
       } else if (edit.kind === 'route' && values) {
@@ -109,13 +112,12 @@ export function WarehousePage({ api, state, setState, reload }: {
       <Col xs={24} xl={13}>
         <Card title="Остатки" size="small" extra={<Space wrap>
           <Select aria-label="Склад" value={selected?.id} onChange={setWarehouseId} options={warehouseOptions} placeholder="Склад" />
-          <Button size="small" disabled={!selected || !stockOptions.length} onClick={() => open({ kind: 'stock' })}>Добавить остаток</Button>
+          <Button size="small" disabled={!selected} onClick={() => open({ kind: 'stock' })}>Добавить остаток</Button>
         </Space>}>
           <div className="stock-summary">
             <span>Позиций <strong>{stock.filter(item => item.onHand > 0).length}</strong></span>
             <span>Единиц <strong>{stock.reduce((sum, item) => sum + item.onHand, 0).toLocaleString('ru-RU')}</strong></span>
           </div>
-          {!materials.length && <Tag>Добавьте материалы в реестре</Tag>}
           <Table<StockItem> size="small" rowKey="sku" dataSource={stock} scroll={{ x: 550 }}
             pagination={{ pageSize: 10, hideOnSinglePage: true, showSizeChanger: false }}
             locale={{ emptyText: 'Материалов на складе пока нет' }} columns={[
@@ -160,10 +162,13 @@ export function WarehousePage({ api, state, setState, reload }: {
         {edit?.kind === 'warehouse' && <Form.Item label="Название склада" name="name"
           rules={[{ required: true, whitespace: true, message: 'Укажите название склада' }]}><Input maxLength={128} /></Form.Item>}
         {edit?.kind === 'stock' && <>
-          <Form.Item label="Материал из реестра" name="sku" rules={required}>
-            <Select showSearch optionFilterProp="label" disabled={!!edit.item}
-              options={edit.item ? [{ value: edit.item.sku, label: materialName(edit.item.sku) }] : stockOptions} />
-          </Form.Item>
+          {edit.item ? <Form.Item label="Материал"><Input value={materialName(edit.item.sku)} readOnly /></Form.Item> :
+            <Form.Item label="Материал" name="name" rules={[{ required: true, whitespace: true, message: 'Укажите материал' }]}
+              extra="Выберите материал из реестра или введите новое название.">
+              <AutoComplete options={stockOptions} placeholder="Название материала"
+                filterOption={(value, option) => !!option && option.value.toLocaleLowerCase().includes(value.trim().toLocaleLowerCase())} />
+            </Form.Item>}
+
           <Form.Item label={`Итоговое количество на складе «${selected?.name ?? ''}»`} name="onHand" rules={required}>
             <InputNumber min={edit.item ? edit.item.reserved + edit.item.held : 1} max={1_000_000_000} precision={0} style={{ width: '100%' }} />
           </Form.Item>

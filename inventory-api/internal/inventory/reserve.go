@@ -29,7 +29,7 @@ func (s *Service) ImportSingle(dataset *reservation.Dataset) (StateView, error) 
 	var view StateView
 	_, err := s.write(func(tx *Tx) error {
 		var err error
-		view, err = tx.mergeDataset(singleDataset(s.newID(), dataset))
+		view, err = tx.mergeDataset(singleDataset(s.newID(), dataset), s.now().UTC())
 		return err
 	})
 	return view, err

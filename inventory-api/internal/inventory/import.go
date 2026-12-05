@@ -15,7 +15,7 @@ func (s *Service) MultiImport(input Dataset) (StateView, error) {
 		if err != nil {
 			return err
 		}
-		view, err = tx.mergeDataset(dataset)
+		view, err = tx.mergeDataset(dataset, s.now().UTC())
 		return err
 	})
 	return view, err
@@ -110,6 +110,7 @@ func buildDataset(input Dataset, id string, existing map[string]Warehouse) (Data
 		}
 		requests = append(requests, Request{
 			ID:          request.ID,
+			CreatedAt:   request.CreatedAt.UTC(),
 			WarehouseID: request.WarehouseID,
 			Priority:    request.Priority,
 			Status:      StatusWaiting,

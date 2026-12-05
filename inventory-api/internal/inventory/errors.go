@@ -17,6 +17,7 @@ const (
 	CodeRequestExists         = "REQUEST_EXISTS"
 	CodeRouteNotFound         = "ROUTE_NOT_FOUND"
 	CodeMaterialNotFound      = "MATERIAL_NOT_FOUND"
+	CodeStockExists           = "STOCK_EXISTS"
 	CodeMaterialExists        = "MATERIAL_EXISTS"
 	CodeMaterialInUse         = "MATERIAL_IN_USE"
 	CodeRequestNotFound       = "REQUEST_NOT_FOUND"

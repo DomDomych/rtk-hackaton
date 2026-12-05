@@ -1,5 +1,7 @@
 package inventory
 
+import "strings"
+
 func (s *Service) CreateRequest(request Request, expectedVersion string) (StateView, error) {
 	return s.CreateRequestWithMaterials(request, nil, expectedVersion)
 }
@@ -42,6 +44,7 @@ func (s *Service) CreateRequestWithMaterials(request Request, fresh []NewRequest
 			return err
 		}
 		tx.BumpVersion()
+		request.CreatedAt = s.now().UTC()
 		request.Status = StatusWaiting
 		tx.SetRequest(request)
 		tx.allocate()
@@ -116,6 +119,41 @@ func (s *Service) SetStock(warehouseID, sku string, onHand int64, expectedVersio
 			stock.OnHand = onHand
 			tx.SetStock(stock)
 		}
+		tx.allocate()
+		view = tx.StateView()
+		return nil
+	})
+	return view, err
+}
+
+func (s *Service) AddStockMaterial(warehouseID, name string, onHand int64, expectedVersion string) (StateView, error) {
+	var view StateView
+	_, err := s.write(func(tx *Tx) error {
+		if err := tx.checkVersion(expectedVersion); err != nil {
+			return err
+		}
+		if _, exists := tx.Warehouse(warehouseID); !exists {
+			return newError(CodeWarehouseNotFound, "Склад не найден")
+		}
+		if onHand <= 0 || onHand > maxStockQuantity {
+			return validationError("Количество вне допустимого диапазона")
+		}
+		name = strings.TrimSpace(name)
+		material, found := tx.findMaterial(name)
+		if !found {
+			var err error
+			material, err = tx.createMaterial("MAT-"+s.newID(), name)
+			if err != nil {
+				return err
+			}
+		}
+		stock := tx.Stock(warehouseID, material.SKU)
+		if stock.OnHand > 0 {
+			return newError(CodeStockExists, "Материал уже есть на складе. Измените его остаток в таблице")
+		}
+		stock.OnHand = onHand
+		tx.SetStock(stock)
+		tx.BumpVersion()
 		tx.allocate()
 		view = tx.StateView()
 		return nil

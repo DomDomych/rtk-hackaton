@@ -3,8 +3,10 @@ package httpapi
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"rtk-hackaton/inventory-api/internal/inventory"
 )
@@ -37,7 +39,7 @@ func TestCatalogRoutesAndAppendImport(t *testing.T) {
 		"id": "R1", "warehouseId": warehouse.Warehouse.ID, "priority": 1, "expectedVersion": view.Version,
 		"items": []itemDTO{{SKU: sku, Quantity: 2}}, "newItems": []newItemDTO{{Name: "Разъём", Quantity: 1}},
 	})
-	if len(view.Materials) != 2 || len(view.Requests[0].Items) != 2 || view.Requests[0].Status != "waiting" {
+	if len(view.Materials) != 2 || len(view.Requests[0].Items) != 2 || view.Requests[0].Status != "waiting" || view.Requests[0].CreatedAt.IsZero() {
 		t.Fatalf("создание заявки с материалом: %+v", view)
 	}
 	rename := doJSON(t, handler, http.MethodPut, "/api/inventory/materials/"+sku, map[string]string{"name": "Патч-корд", "expectedVersion": view.Version})
@@ -48,7 +50,7 @@ func TestCatalogRoutesAndAppendImport(t *testing.T) {
 	if errorCode(t, remove) != inventory.CodeMaterialInUse {
 		t.Fatalf("удаление используемого материала: %s", remove.Body.String())
 	}
-	add := fmt.Sprintf(`{"warehouses":[{"id":"alias","name":"ОСНОВНОЙ"},{"id":"B","name":"Запасной"}],"stock":[{"warehouseId":"alias","sku":%q,"onHand":999},{"warehouseId":"B","sku":"патч-корд","onHand":5}],"requests":[{"id":"R1","warehouseId":"alias","priority":3,"items":{%q:99}},{"id":"R2","warehouseId":"B","priority":2,"items":{"ПАТЧ-КОРД":1}}]}`, sku, sku)
+	add := fmt.Sprintf(`{"warehouses":[{"id":"alias","name":"ОСНОВНОЙ"},{"id":"B","name":"Запасной"}],"stock":[{"warehouseId":"alias","sku":%q,"onHand":999},{"warehouseId":"B","sku":"патч-корд","onHand":5}],"requests":[{"id":"R1","warehouseId":"alias","createdAt":"2025-03-01T10:00:00+03:00","priority":3,"items":{%q:99}},{"id":"R2","warehouseId":"B","createdAt":"2025-03-01T10:00:00+03:00","priority":2,"items":{"ПАТЧ-КОРД":1}}]}`, sku, sku)
 	imported := call(handler, http.MethodPost, "/multi/import", []byte(add))
 	expectCode(t, imported, http.StatusOK)
 	merged := decode[stateViewDTO](t, imported)
@@ -57,11 +59,21 @@ func TestCatalogRoutesAndAppendImport(t *testing.T) {
 		merged.Stock[0].OnHand != 5 || merged.Stock[1].OnHand != 3 {
 		t.Fatalf("неверное объединение: %+v", merged)
 	}
+	if !merged.Requests[0].CreatedAt.Equal(view.Requests[0].CreatedAt) ||
+		merged.Requests[1].CreatedAt != time.Date(2025, time.March, 1, 7, 0, 0, 0, time.UTC) {
+		t.Fatalf("даты заявок из импорта: %+v", merged.Requests)
+	}
+	if report := merged.ImportReport; report == nil || !report.Changed || report.AddedRequests != 1 ||
+		report.AddedWarehouses != 1 || report.SkippedStockRows != 1 || !slices.Equal(report.SkippedRequestIDs, []string{"R1"}) {
+		t.Fatalf("неверный отчёт о частичном импорте: %+v", report)
+	}
 	exported := doJSON(t, handler, http.MethodGet, "/api/inventory/requests/export", nil)
 	expectCode(t, exported, http.StatusOK)
 	reimported := call(handler, http.MethodPost, "/multi/import", exported.Body.Bytes())
 	expectCode(t, reimported, http.StatusOK)
-	if got := decode[stateViewDTO](t, reimported); got.Version != merged.Version {
+	got := decode[stateViewDTO](t, reimported)
+	if got.Version != merged.Version || got.ImportReport == nil || got.ImportReport.Changed ||
+		!slices.Equal(got.ImportReport.SkippedRequestIDs, []string{"R1", "R2"}) {
 		t.Fatalf("повторный импорт изменил состояние: %+v", got)
 	}
 	path := "/api/inventory/routes/B/" + warehouse.Warehouse.ID
@@ -87,5 +99,39 @@ func TestCatalogRoutesAndAppendImport(t *testing.T) {
 	expectCode(t, list, http.StatusOK)
 	if len(decode[routesResponse](t, list).Routes) != 0 {
 		t.Fatal("маршрут остался в списке")
+	}
+}
+
+func TestWarehouseStockAddsMaterialAtomically(t *testing.T) {
+	handler, _ := newTestHandler(t)
+	warehouse := doJSON(t, handler, http.MethodPost, "/api/inventory/warehouses",
+		map[string]string{"name": "Основной", "expectedVersion": "0"})
+	expectCode(t, warehouse, http.StatusCreated)
+	start := decode[warehouseResponse](t, warehouse)
+	path := "/api/inventory/warehouses/" + start.Warehouse.ID + "/stock"
+
+	invalid := doJSON(t, handler, http.MethodPost, path,
+		map[string]any{"name": "Клемма", "onHand": 0, "expectedVersion": start.Version})
+	expectCode(t, invalid, http.StatusUnprocessableEntity)
+	unchanged := decode[stateViewDTO](t, call(handler, http.MethodGet, "/state", nil))
+	if len(unchanged.Materials) != 0 || len(unchanged.Stock) != 0 || unchanged.Version != start.Version {
+		t.Fatalf("ошибка оставила материал или остаток: %+v", unchanged)
+	}
+	saved := doJSON(t, handler, http.MethodPost, path,
+		map[string]any{"name": "Клемма", "onHand": 6, "expectedVersion": start.Version})
+	expectCode(t, saved, http.StatusCreated)
+	view := decode[stateViewDTO](t, saved)
+	if len(view.Materials) != 1 || len(view.Stock) != 1 || view.Stock[0].SKU != view.Materials[0].SKU || view.Stock[0].OnHand != 6 {
+		t.Fatalf("нет связи остатка и реестра: %+v", view)
+	}
+	duplicate := doJSON(t, handler, http.MethodPost, path,
+		map[string]any{"name": " кЛЕММА ", "onHand": 7, "expectedVersion": view.Version})
+	expectCode(t, duplicate, http.StatusConflict)
+	if errorCode(t, duplicate) != inventory.CodeStockExists {
+		t.Fatalf("неверная ошибка дубликата остатка: %s", duplicate.Body.String())
+	}
+	final := decode[stateViewDTO](t, call(handler, http.MethodGet, "/state", nil))
+	if len(final.Materials) != 1 || len(final.Stock) != 1 || final.Stock[0].OnHand != 6 {
+		t.Fatalf("повтор добавления изменил остаток: %+v", final)
 	}
 }
