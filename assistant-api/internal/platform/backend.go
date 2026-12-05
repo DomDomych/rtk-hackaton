@@ -153,7 +153,11 @@ func (b Backend) Read(ctx context.Context, a assistant.Action, d assistant.Draft
 					continue
 				}
 			}
-			rows = append(rows, row)
+			if a.ID == "shortages" {
+				rows = append(rows, map[string]any{"id": row.ID, "warehouseId": row.Warehouse, "status": row.Status, "priority": row.Priority, "shortages": row.Shortages})
+			} else {
+				rows = append(rows, row)
+			}
 		}
 		data = rows
 	case "list_warehouses":

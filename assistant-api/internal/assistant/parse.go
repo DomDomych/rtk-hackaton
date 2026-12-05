@@ -24,7 +24,26 @@ type Router struct {
 	vectors [][]float64
 }
 
+func Command(text string) string {
+	normalized := " " + normalize(html.UnescapeString(text)) + " "
+	normalized = strings.ReplaceAll(normalized, " дефициы ", " дефициты ")
+	normalized = strings.TrimPrefix(normalized, " пожалуйста")
+	id, length := "", 0
+	for _, action := range Catalog {
+		for _, example := range append([]string{action.Label}, action.Examples...) {
+			phrase := " " + normalize(example) + " "
+			if len(phrase) > length && strings.HasPrefix(normalized, phrase) {
+				id, length = action.ID, len(phrase)
+			}
+		}
+	}
+	return id
+}
+
 func (r *Router) Match(ctx context.Context, text string) (string, []string, error) {
+	if id := Command(text); id != "" {
+		return id, nil, nil
+	}
 	r.mu.Lock()
 	examples := make([]string, 0)
 	ids := make([]string, 0)
@@ -66,17 +85,9 @@ func (r *Router) Match(ctx context.Context, text string) (string, []string, erro
 			scores[id] = score
 		}
 	}
-	normalized := normalize(html.UnescapeString(text))
 	ranked := make([]string, 0, len(Catalog))
 	for _, a := range Catalog {
 		ranked = append(ranked, a.ID)
-		for _, example := range a.Examples {
-			phrase := normalize(example)
-			if normalized == phrase || strings.HasPrefix(normalized, phrase+" ") {
-				scores[a.ID] += .15
-				break
-			}
-		}
 	}
 	slices.SortStableFunc(ranked, func(a, b string) int {
 		if scores[a] > scores[b] {
@@ -112,7 +123,8 @@ type Snapshot struct {
 		Priority  int               `json:"priority"`
 		Shortages []json.RawMessage `json:"shortages"`
 		Items     []struct {
-			SKU string `json:"sku"`
+			SKU      string `json:"sku"`
+			Quantity int64  `json:"quantity"`
 		} `json:"items"`
 	} `json:"requests"`
 	Stock []struct {
@@ -129,21 +141,27 @@ const itemUnits = `(?:шт(?:уки?|ук|ука|уа|уак)?|ед(?:иниц[�
 const quantityLabel = `(?:количество|кол(?:-?во)?\.?|штуки|штук|штука|шт\.?)`
 
 var (
-	word            = regexp.MustCompile(`[\p{L}\p{N}_-]+`)
-	identifier      = regexp.MustCompile(`(?i)\b[A-Z][A-Z0-9_-]*[0-9][A-Z0-9_-]*\b`)
-	itemParts       = regexp.MustCompile(`(?i)[,.!?;\n]+|[ \t]+(?:и|а также)[ \t]+`)
-	itemAddPrefix   = regexp.MustCompile(`(?i)^\s*(?:(?:пожалуйста\s+)?(?:добавь(?:те)?|добавить|плюс|ещ[её])(?:\s+|:\s*|$))+`)
-	amountBefore    = regexp.MustCompile(`(?i)(?:^|\s)([0-9]+)\s+(?:` + itemUnits + `\s+)?([\p{L}][\p{L}\p{N}_-]*(?:[ \t]+[\p{L}][\p{L}\p{N}_-]*){0,3})$`)
-	amountAfter     = regexp.MustCompile(`(?i)([\p{L}][\p{L}\p{N}_-]*(?:[ \t]+[\p{L}][\p{L}\p{N}_-]*){0,4}?)\s+(?:` + quantityLabel + `[ :№=-]+)?([0-9]+)(?:\s+` + itemUnits + `)?$`)
-	materialPrefix  = regexp.MustCompile(`(?i)^(?:.*\s)?(?:материал(?:ы|а|ов)?|матреиал|мтыериал|товар(?:ы|а|ов)?|позици[яию]|замени[ть]? на|нужно)[ :]+(?:ещ[её]\s+)?`)
-	priorityPattern = regexp.MustCompile(`(?i)приоритет[ :№-]+([123]|высок[\p{L}]*|средн[\p{L}]*|низк[\p{L}]*)(?:[\s,.!?:;]|$)`)
-	quantityPattern = regexp.MustCompile(`(?i)(?:^|[\s,])(?:остаток|до|` + quantityLabel + `)[ :№=-]*([0-9]+)(?:\D|$)|=([0-9]+)(?:\D|$)`)
-	onlyQuantity    = regexp.MustCompile(`(?i)^(?:` + quantityLabel + `[ :№=-]*)?([0-9]+)\s*` + itemUnits + `?\.?$`)
-	explicitNumber  = regexp.MustCompile(`(?i)номер(?:ом)?[ :№-]*([A-Z][A-Z0-9_-]*[0-9][A-Z0-9_-]*)`)
-	routeCost       = regexp.MustCompile(`(?i)([0-9]+)\s*коп`)
-	routeDuration   = regexp.MustCompile(`(?i)([0-9]+)\s*мин`)
-	datePattern     = regexp.MustCompile(`(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{4})`)
-	quoted          = regexp.MustCompile(`[«"]([^»"]+)[»"]`)
+	word             = regexp.MustCompile(`[\p{L}\p{N}_-]+`)
+	identifier       = regexp.MustCompile(`(?i)\b[A-Z][A-Z0-9_-]*[0-9][A-Z0-9_-]*\b`)
+	itemParts        = regexp.MustCompile(`(?i)[,.!?;\n]+|[ \t]+(?:и|а также)[ \t]+`)
+	itemAddPrefix    = regexp.MustCompile(`(?i)^\s*(?:(?:пожалуйста\s+)?(?:добавь(?:те)?|добавить|плюс|ещ[её])(?:\s+|:\s*|$))+`)
+	amountBefore     = regexp.MustCompile(`(?i)(?:^|\s)([0-9]+)\s+(?:` + itemUnits + `\s+)?([\p{L}][\p{L}\p{N}_-]*(?:[ \t]+[\p{L}][\p{L}\p{N}_-]*){0,3})$`)
+	amountAfter      = regexp.MustCompile(`(?i)([\p{L}][\p{L}\p{N}_-]*(?:[ \t]+[\p{L}][\p{L}\p{N}_-]*){0,4}?)\s+(?:` + quantityLabel + `[ :№=]+)?([0-9]+)(?:\s+` + itemUnits + `)?$`)
+	materialPrefix   = regexp.MustCompile(`(?i)^(?:.*\s)?(?:материал(?:ы|а|ов)?|матреиал|мтыериал|товар(?:ы|а|ов)?|позици[яию]|замени[ть]? на|нужно)[ :]+(?:ещ[её]\s+)?`)
+	priorityPattern  = regexp.MustCompile(`(?i)приоритет[ :№-]+([123]|высок[\p{L}]*|средн[\p{L}]*|низк[\p{L}]*)(?:[\s,.!?:;]|$)`)
+	quantityPattern  = regexp.MustCompile(`(?i)(?:^|[\s,])(?:остаток|до|` + quantityLabel + `)[ :№=]*([0-9]+)(?:\D|$)|=([0-9]+)(?:\D|$)`)
+	unitsQuantity    = regexp.MustCompile(`(?i)(?:^|\s)([0-9]+)\s*` + itemUnits + `(?:\s|[,.!?;]|$)`)
+	onlyQuantity     = regexp.MustCompile(`(?i)^(?:` + quantityLabel + `[ :№=]*)?([0-9]+)\s*` + itemUnits + `?\.?$`)
+	explicitNumber   = regexp.MustCompile(`(?i)номер(?:ом)?[ :№-]*([A-Z][A-Z0-9_-]*[0-9][A-Z0-9_-]*)`)
+	requestAfterNoun = regexp.MustCompile(`(?i)заявку[ :№#]+([a-z][a-z0-9_-]*[0-9][a-z0-9_-]*)\b`)
+	routeCost        = regexp.MustCompile(`(?i)(?:^|[\s:])([0-9]+)\s*коп`)
+	routeDuration    = regexp.MustCompile(`(?i)(?:^|[\s:])([0-9]+)\s*мин`)
+	datePattern      = regexp.MustCompile(`(?:[0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{4})`)
+	quoted           = regexp.MustCompile(`[«"]([^»"]+)[»"]`)
+	routeSeparator   = regexp.MustCompile(`(?i)\s+(?:в|на|до)\s+|\s*→\s*|\s*->\s*`)
+	newRoute         = regexp.MustCompile(`(?i)\s+(?:новый маршрут|новое направление)\s+`)
+	shipmentRef      = regexp.MustCompile(`(?i)(?:перевозк[уыи]|груз|парти[юи])\s*(?:с номером\s+|[№:#]\s*)?([a-z0-9][a-z0-9_-]*)`)
+	planRef          = regexp.MustCompile(`(?i)(?:план(?:у|ом)?)\s*(?:с номером\s+|[№:#]\s*)?([a-z0-9][a-z0-9_-]*)`)
 )
 
 func normalize(s string) string {
@@ -188,7 +206,9 @@ func mentioned(text string, options []Entry, aliases map[string]string) []string
 	return first
 }
 
-var nounName = regexp.MustCompile(`(?i)^(?:создай|добавь|заведи|зарегистрируй) +(?:новый +)?(?:склад|материал) +([^.,!?]+)`)
+var nounName = regexp.MustCompile(`(?i)(?:^|\s)(?:создай(?:те)?|создать|добавь(?:те)?|добавить|заведи|зарегистрируй)\s+(?:новый\s+)?(?:склад|материал)(?:\s+в реестр(?:е)?)?(?:\s+с (?:названием|именем))?[ :]+(.+?)\s*[.!?]*$`)
+var renamedName = regexp.MustCompile(`(?i)\s+(?:на|новое название)[ :]+(.+?)\s*[.!?]*$`)
+var requestReference = regexp.MustCompile(`(?i)(?:заявк[аиуе]|по)\s*[№:#]?\s*(R[0-9]+)\b`)
 
 var aliases = map[string]string{"онт": "ONT", "онта": "ONT", "онты": "ONT", "патч корд": "CORD", "патч кордов": "CORD", "патч-корд": "CORD", "патч-кордов": "CORD", "адаптеров": "ADAPTER", "адаптера": "ADAPTER"}
 
@@ -214,6 +234,10 @@ func Prefill(a Action, input Input, state Snapshot, now time.Time) Draft {
 		requests = append(requests, Entry{ID: r.ID})
 	}
 	putOnly(values, "request", mentioned(text, requests, nil))
+	if values["request"] == "" && (a.ID == "get_request" || a.ID == "shortages" || a.ID == "list_shipments") {
+		setCapture(values, "request", requestReference, text)
+		values["request"] = strings.ToUpper(values["request"])
+	}
 	putOnly(values, "warehouse", stock)
 	putOnly(values, "material", parts)
 	if a.ID == "add_stock" && len(parts) == 1 {
@@ -226,18 +250,41 @@ func Prefill(a Action, input Input, state Snapshot, now time.Time) Draft {
 	if a.ID == "create_request" {
 		setCapture(values, "id", explicitNumber, text)
 		if values["id"] == "" {
+			setCapture(values, "id", requestAfterNoun, text)
+		}
+		if values["id"] == "" {
 			if ids := identifier.FindAllString(text, -1); len(ids) == 1 {
 				values["id"] = ids[0]
 			}
 		}
 	}
-	if len(stock) == 2 && strings.Contains(text, " из ") && strings.Contains(text, " в ") {
-		values["from"], values["to"] = stock[0], stock[1]
+	switch a.ID {
+	case "add_route", "edit_route", "delete_route":
+		segments := newRoute.Split(text, 2)
+		values["from"], values["to"] = routeWarehouses(segments[0], state.Warehouses)
+		if a.ID == "edit_route" && len(segments) == 2 {
+			values["newFrom"], values["newTo"] = routeWarehouses(segments[1], state.Warehouses)
+		}
+	case "receive_shipment":
+		setCapture(values, "shipment", shipmentRef, text)
+	case "dispatch_plan":
+		setCapture(values, "plan", planRef, text)
 	}
 	if a.ID == "rename_material" || a.ID == "create_material" || a.ID == "create_warehouse" || a.ID == "add_stock" {
 		setCapture(values, "name", quoted, text)
 		if values["name"] == "" && (a.ID == "create_material" || a.ID == "create_warehouse") {
 			setCapture(values, "name", nounName, text)
+			if a.ID == "create_material" {
+				values["name"] = strings.TrimSuffix(values["name"], " в реестре")
+				if strings.EqualFold(values["name"], "в реестре") || strings.EqualFold(values["name"], "в реестр") {
+					values["name"] = ""
+				}
+			}
+		}
+		if a.ID == "rename_material" {
+			if match := renamedName.FindStringSubmatch(text); len(match) > 0 {
+				values["name"] = strings.Trim(match[1], `«»"`)
+			}
 		}
 	}
 	setCapture(values, "priority", priorityPattern, text)
@@ -255,6 +302,9 @@ func Prefill(a Action, input Input, state Snapshot, now time.Time) Draft {
 	}
 	if match := quantityPattern.FindStringSubmatch(text); len(match) > 0 {
 		values["quantity"] = match[1] + match[2]
+	}
+	if values["quantity"] == "" {
+		setCapture(values, "quantity", unitsQuantity, text)
 	}
 	setCapture(values, "cost", routeCost, text)
 	setCapture(values, "duration", routeDuration, text)
@@ -275,6 +325,17 @@ func Prefill(a Action, input Input, state Snapshot, now time.Time) Draft {
 			draft.Items[0].Quantity, _ = strconv.ParseInt(values["quantity"], 10, 64)
 		}
 	}
+	if a.ID == "add_stock" || a.ID == "set_stock" {
+		if extracted := extractItems(text, state.Materials); len(extracted) == 1 {
+			item := extracted[0]
+			if values["quantity"] == "" && item.Quantity > 0 {
+				values["quantity"] = strconv.FormatInt(item.Quantity, 10)
+			}
+			if a.ID == "add_stock" && values["name"] == "" {
+				values["name"] = item.Unresolved
+			}
+		}
+	}
 	for key, val := range input.Values {
 		values[key] = strings.TrimSpace(val)
 	}
@@ -288,12 +349,39 @@ func mentionedWarehouses(text string, options []Entry) []string {
 	names := append([]Entry(nil), options...)
 	for _, warehouse := range options {
 		name := normalize(warehouse.Name)
-		if prefix, ok := strings.CutSuffix(name, " склад"); ok {
-			warehouse.Name = "склад " + prefix
+		prefix, adjectival := strings.CutSuffix(name, " склад")
+		if !adjectival {
+			prefix, adjectival = strings.CutPrefix(name, "склад ")
+		}
+		if !adjectival {
+			continue
+		}
+		for i, word := range []string{"склад", "склада", "складе", "складу", "складом"} {
+			parts := strings.Fields(prefix)
+			for j, part := range parts {
+				if len([]rune(part)) < 4 {
+					continue
+				}
+				switch {
+				case strings.HasSuffix(part, "ой"), strings.HasSuffix(part, "ый"):
+					if i > 0 {
+						parts[j] = part[:len(part)-len("ый")] + []string{"", "ого", "ом", "ому", "ым"}[i]
+					}
+				case strings.HasSuffix(part, "ий"):
+					if i > 0 {
+						parts[j] = part[:len(part)-len("ий")] + []string{"", "его", "ем", "ему", "им"}[i]
+					}
+				}
+			}
+			variant := strings.Join(parts, " ")
+			warehouse.Name = variant + " " + word
 			names = append(names, warehouse)
-		} else if suffix, ok := strings.CutPrefix(name, "склад "); ok {
-			warehouse.Name = suffix + " склад"
+			warehouse.Name = word + " " + prefix
 			names = append(names, warehouse)
+			if variant != prefix {
+				warehouse.Name = word + " " + variant
+				names = append(names, warehouse)
+			}
 		}
 	}
 	found := mentioned(text, names, nil)
@@ -305,12 +393,27 @@ func mentionedWarehouses(text string, options []Entry) []string {
 	})
 }
 
+func routeWarehouses(text string, options []Entry) (string, string) {
+	parts := routeSeparator.Split(text, -1)
+	var from []string
+	for _, part := range parts {
+		warehouses := mentionedWarehouses(part, options)
+		if len(warehouses) == 1 {
+			if len(from) == 1 && from[0] != warehouses[0] {
+				return from[0], warehouses[0]
+			}
+			from = warehouses
+		}
+	}
+	return "", ""
+}
+
 func extractItems(text string, materials []Entry) []Item {
 	var items []Item
 	pending := -1
 	parts := itemParts.Split(text, -1)
 	for index, part := range parts {
-		part = strings.TrimSpace(part)
+		part = strings.TrimSpace(priorityPattern.ReplaceAllString(part, " "))
 		if count := fragmentQuantity(part); count > 0 {
 			if pending >= 0 {
 				items[pending].Quantity = count
@@ -318,7 +421,7 @@ func extractItems(text string, materials []Entry) []Item {
 			}
 			continue
 		}
-		if strings.Contains(normalize(part), "приоритет") {
+		if part == "" {
 			pending = -1
 			continue
 		}

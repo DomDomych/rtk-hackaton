@@ -70,16 +70,17 @@ function DataView({ data }: { data: Record<string, unknown> }) {
   const entry = Object.entries(data).find(([, v]) => Array.isArray(v) && (!v.length || typeof v[0] === 'object'));
   const rows = entry?.[1] as Record<string, unknown>[] | undefined;
   const keys = rows?.length ? Object.keys(rows[0]).filter(key => columns[key]) : [];
+  const isMaterialList = (key: string) => key === 'items' || key === 'shortages';
   return <>
     <Space wrap>{Object.entries(data).filter(([key]) => key !== entry?.[0] && columns[key]).map(([key, value]) =>
       <Tag key={key}>{columns[key]} {printable(value)}</Tag>)}</Space>
     {rows && (rows.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Записей нет" /> :
       <Table<Record<string, unknown>> className="assistant-table" size="small" rowKey={(_, index) => String(index)} dataSource={rows}
-        tableLayout="fixed" scroll={{ x: keys.reduce((width, key) => width + (key === 'items' ? 200 : 108), 0) }}
+        tableLayout="fixed" scroll={{ x: keys.reduce((width, key) => width + (isMaterialList(key) ? 200 : 108), 0) }}
         pagination={{ pageSize: 8, hideOnSinglePage: true }}
         columns={keys.map(key => ({ title: columns[key], dataIndex: key,
-          width: keys.includes('items') && key !== 'items' ? (key === 'id' || key === 'priority' ? 96 : 132) : undefined,
-          render: key === 'items' ? value => <RequestMaterials value={value} /> : printable,
+          width: keys.some(isMaterialList) && !isMaterialList(key) ? (key === 'id' || key === 'priority' ? 96 : 132) : undefined,
+          render: isMaterialList(key) ? value => <RequestMaterials value={value} /> : printable,
           sorter: (a, b) => printable(a[key]).localeCompare(printable(b[key]), "ru", { numeric: true }) }))} />)}
   </>;
 }

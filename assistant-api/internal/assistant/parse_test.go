@@ -1,9 +1,78 @@
 package assistant
 
 import (
+	"context"
+	"encoding/json"
+	"reflect"
 	"testing"
 	"time"
 )
+
+func TestCatalogCommandsRouteWithoutEmbeddings(t *testing.T) {
+	router := Router{}
+	for _, action := range Catalog {
+		for _, command := range append([]string{action.Label}, action.Examples...) {
+			got, choices, err := router.Match(context.Background(), "Пожалуйста, "+command)
+			if err != nil || got != action.ID || len(choices) != 0 {
+				t.Errorf("%q: got %q %v %v, want %q", command, got, choices, err, action.ID)
+			}
+		}
+	}
+	for _, phrase := range []string{"Добавь ещё ONT, 2 и CORD, 5", "ONT, 2", "приоритет высокий"} {
+		if got := Command(phrase); got != "" {
+			t.Errorf("%q should continue a draft, got %q", phrase, got)
+		}
+	}
+}
+
+func TestCommandsPrefillDispatcherFields(t *testing.T) {
+	state := Snapshot{
+		Warehouses: []Entry{{ID: "default", Name: "Основной склад"}, {ID: "N", Name: "Северный склад"}},
+		Materials:  []Entry{{SKU: "SKU001", Name: "Кабель"}, {SKU: "ONT", Name: "Терминал"}},
+	}
+	if err := json.Unmarshal([]byte(`[{"id":"R001"},{"id":"R002"}]`), &state.Requests); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for _, tc := range []struct {
+		text   string
+		action string
+		values map[string]string
+		items  []Item
+	}{
+		{"Открыть заявку R002", "get_request", map[string]string{"request": "R002"}, nil},
+		{"показать дефициы по заявке R002", "shortages", map[string]string{"request": "R002"}, nil},
+		{"показать дефициты", "shortages", map[string]string{"request": ""}, nil},
+		{"отменить заявку R001", "cancel_request", map[string]string{"request": "R001"}, nil},
+		{"выполнить заявку R001", "complete_request", map[string]string{"request": "R001"}, nil},
+		{"Показать остатки на основном складе", "list_stock", map[string]string{"warehouse": "default", "material": ""}, nil},
+		{"Показать остатки на основном складе материала SKU001", "list_stock", map[string]string{"warehouse": "default", "material": "SKU001"}, nil},
+		{"Создать склад тест", "create_warehouse", map[string]string{"name": "тест"}, nil},
+		{"Пополнить остаток на основном складе материал SKU001 2 штуки", "receive_stock", map[string]string{"warehouse": "default"}, []Item{{SKU: "SKU001", Quantity: 2}}},
+		{"Создать заявку R032 на основном складе материал SKU001 2 штуки приоритет высокий", "create_request", map[string]string{"id": "R032", "warehouse": "default", "priority": "1"}, []Item{{SKU: "SKU001", Quantity: 2}}},
+		{"Изменить остаток материала SKU001 на основном складе до 0", "set_stock", map[string]string{"warehouse": "default", "material": "SKU001", "quantity": "0"}, nil},
+		{"Добавить маршрут с основного склада на северный склад 50 копеек 30 минут", "add_route", map[string]string{"from": "default", "to": "N", "cost": "50", "duration": "30"}, nil},
+		{"Переименовать материал SKU001 на «Кабель связи»", "rename_material", map[string]string{"material": "SKU001", "name": "Кабель связи"}, nil},
+		{"Принять перевозку SHP-XYZ-1", "receive_shipment", map[string]string{"shipment": "SHP-XYZ-1"}, nil},
+	} {
+		t.Run(tc.text, func(t *testing.T) {
+			id := Command(tc.text)
+			if id != tc.action {
+				t.Fatalf("action = %q, want %q", id, tc.action)
+			}
+			action, _ := Find(id)
+			draft := Prefill(action, Input{Text: tc.text}, state, now)
+			for key, value := range tc.values {
+				if got := draft.Values[key]; got != value {
+					t.Errorf("%s = %q, want %q", key, got, value)
+				}
+			}
+			if !reflect.DeepEqual(draft.Items, tc.items) {
+				t.Errorf("items = %+v, want %+v", draft.Items, tc.items)
+			}
+		})
+	}
+}
 
 func TestPrefillAndValidateRequest(t *testing.T) {
 	action, _ := Find("create_request")

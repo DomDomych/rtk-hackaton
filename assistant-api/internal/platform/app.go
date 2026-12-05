@@ -197,6 +197,12 @@ func (a App) enqueue(w http.ResponseWriter, r *http.Request) {
 		respond(w, 422, map[string]string{"error": "Укажите команду или приложите файл допустимого размера"})
 		return
 	}
+	if continuation {
+		if action := assistant.Command(input.Text); action != "" {
+			parent, continuation = "", false
+			input.Action, input.Values, input.Items = action, nil, nil
+		}
+	}
 	if input.Action != "" {
 		if _, ok := assistant.Find(input.Action); !ok {
 			respond(w, 422, map[string]string{"error": "Действие неизвестно"})
