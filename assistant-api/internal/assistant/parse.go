@@ -65,9 +65,17 @@ func (r *Router) Match(ctx context.Context, text string) (string, []string, erro
 			scores[id] = score
 		}
 	}
+	normalized := normalize(text)
 	ranked := make([]string, 0, len(Catalog))
 	for _, a := range Catalog {
 		ranked = append(ranked, a.ID)
+		for _, example := range a.Examples {
+			phrase := normalize(example)
+			if normalized == phrase || strings.HasPrefix(normalized, phrase+" ") {
+				scores[a.ID] += .15
+				break
+			}
+		}
 	}
 	slices.SortStableFunc(ranked, func(a, b string) int {
 		if scores[a] > scores[b] {
