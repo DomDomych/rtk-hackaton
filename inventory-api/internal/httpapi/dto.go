@@ -99,6 +99,19 @@ type stockReceiptRequest struct {
 	ExpectedVersion string    `json:"expectedVersion"`
 }
 
+type setStockRequest struct {
+	OnHand          *int64 `json:"onHand"`
+	ExpectedVersion string `json:"expectedVersion"`
+}
+
+type createRequestBody struct {
+	ID              string    `json:"id"`
+	WarehouseID     string    `json:"warehouseId"`
+	Priority        int32     `json:"priority"`
+	Items           []itemDTO `json:"items"`
+	ExpectedVersion string    `json:"expectedVersion"`
+}
+
 type shipmentDTO struct {
 	ID                string    `json:"id"`
 	PlanID            string    `json:"planId"`

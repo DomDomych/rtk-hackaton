@@ -44,6 +44,7 @@ const (
 	StatusReserved        RequestStatus = "reserved"
 	StatusWaitingDelivery RequestStatus = "waiting_delivery"
 	StatusCancelled       RequestStatus = "cancelled"
+	StatusCompleted       RequestStatus = "completed"
 )
 
 type Request struct {

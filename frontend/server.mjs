@@ -39,7 +39,8 @@ function proxy(req, res) {
   });
 
   upstream.setTimeout(20_000, () => upstream.destroy(new Error('Gateway timeout')));
-  upstream.on('error', () => {
+  upstream.on('error', (error) => {
+    console.error('gateway_proxy_error', { method: req.method, path: new URL(req.url, 'http://frontend').pathname, message: error.message });
     if (res.headersSent) {
       res.destroy();
       return;

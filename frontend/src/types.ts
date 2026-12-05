@@ -1,5 +1,5 @@
 export type Items = Record<string, number>;
-export type RequestStatus = 'reserved' | 'waiting' | 'waiting_delivery' | 'cancelled';
+export type RequestStatus = 'reserved' | 'waiting' | 'waiting_delivery' | 'cancelled' | 'completed';
 export interface ItemQuantity { sku: string; quantity: number }
 export interface Warehouse { id: string; name: string }
 export interface Route { fromWarehouseId: string; toWarehouseId: string; costPerUnitKopecks: number; durationMinutes: number }
@@ -16,9 +16,12 @@ export interface DispatcherApi {
   importFile(file: File, multi?: boolean): Promise<StateDto>;
   cancelReservation(id: string, version: string): Promise<StateDto>;
   cancelRequest(id: string, version: string): Promise<StateDto>;
+  completeRequest(id: string, version: string): Promise<StateDto>;
+  createRequest(request: { id: string; warehouseId: string; priority: number; items: ItemQuantity[] }, version: string): Promise<StateDto>;
   getWarehouses(): Promise<Warehouse[]>;
   createWarehouse(id: string, name: string, version: string): Promise<void>;
   receiveStock(warehouseId: string, items: ItemQuantity[], version: string): Promise<StateDto>;
+  setStock(warehouseId: string, sku: string, onHand: number, version: string): Promise<StateDto>;
   getRoutes(): Promise<Route[]>;
   saveRoute(route: Route, version: string): Promise<void>;
   getShipments(): Promise<Shipment[]>;

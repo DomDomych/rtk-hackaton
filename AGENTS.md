@@ -2,7 +2,7 @@
 
 ## Цель и порядок работы
 
-Первым сдаём односкладской MVP. Диспетчер импортирует JSON, видит заявки, резервы, дефициты и свободный остаток, отменяет резерв и скачивает результат. Ошибочный импорт сохраняет предыдущий набор. Сценарий должен проходить при выключенных логистике, Redis и RabbitMQ.
+Единое рабочее место диспетчера поддерживает один или несколько складов без переключения режима в интерфейсе. Диспетчер импортирует JSON или создаёт склады и заявки вручную, видит резервы, дефициты и свободный остаток, управляет перевозками и приёмкой внутри заявки. Односкладской сценарий должен проходить при выключенных логистике, Redis и RabbitMQ. Ошибочный импорт сохраняет предыдущий набор.
 
 Расширение включает несколько складов, два плана перевозки, удержание комплекта, отправку и приёмку. Официальный JSON загружается на склад `default`. Многоскладской демонабор имеет отдельный формат. Точные правила валидации, имена полей и статусов выгрузки подтверждаем по приложению «Правила и формат данных» и двум эталонам. Их нет в переданной папке. Внутренние DTO ниже предназначены для API приложения.
 
@@ -57,17 +57,21 @@
 | `POST /multi/import` | `{warehouses, stock, requests, routes}`. У заявки и строки остатка есть `warehouseId` | `200 StateView` |
 | `GET /state` | — | `200 StateView` |
 | `POST /requests/{requestId}/cancel-reservation` | `{expectedVersion}` | `200 StateView` с перераспределённым остатком |
-| `POST /requests/{requestId}/cancel` | `{expectedVersion}` для многоскладской заявки | `200 StateView` со снятыми удержаниями |
+| `POST /requests` | `{id, warehouseId, priority, items, expectedVersion}` | `201 StateView` с распределением резерва |
+| `GET /requests/export` | — | `200` скачиваемый JSON со всеми заявками |
+| `POST /requests/{requestId}/cancel` | `{expectedVersion}` для ожидающей, резервной или заявки в пути | `200 StateView` со снятыми резервами или удержаниями |
+| `POST /requests/{requestId}/complete` | `{expectedVersion}` для резервной заявки | `200 StateView` со списанными материалами и конечным статусом |
 | `GET /export` | — | `200` скачиваемый UTF-8 JSON в формате организаторов |
 | `GET /warehouses` | — | `200 {warehouses}` |
 | `POST /warehouses` | `{id, name, expectedVersion}` | `201 {warehouse, version}` |
 | `POST /warehouses/{warehouseId}/stock-receipts` | `{items, expectedVersion}` | `200 StateView` после пополнения и распределения |
+| `PUT /warehouses/{warehouseId}/stock/{sku}` | `{onHand, expectedVersion}` | `200 StateView` после установки количества; ноль удаляет позицию |
 | `GET /routes` | — | `200 {routes}` |
 | `PUT /routes/{fromId}/{toId}` | `{costPerUnitKopecks, durationMinutes, expectedVersion}` | `200 {route, version}` |
 | `GET /shipments` | Необязательные `status` и `warehouseId` | `200 {shipments}` |
 | `POST /shipments/{shipmentId}/receive` | Пустое тело. Принимается вся партия | `200 {shipment, version}` при первом и повторном вызове |
 
-`StateView`: `datasetId, version, mode, warehouses, requests, stock`. `RequestView`: `id, warehouseId, priority, status, items, shortages`. Статусы приложения: `waiting`, `reserved`, `waiting_delivery`, `cancelled`. `StockItemView`: `warehouseId, sku, onHand, reserved, held, free`. `ItemQuantity`: `{sku, quantity}`. `Warehouse`: `{id, name}`. `Route`: `{fromWarehouseId, toWarehouseId, costPerUnitKopecks, durationMinutes}`. `ShipmentView`: `id, planId, requestId, fromWarehouseId, toWarehouseId, pathWarehouseIds, items, costKopecks, expectedArrivalAt, status`. Статусы перевозки: `in_transit` и `received`. Версия меняется при каждой записи, влияющей на планы. Импорт нового набора меняет `datasetId`. История уже отправленных грузов сохраняется. Замену действующего набора с грузами в пути отклоняем с `409`.
+`StateView`: `datasetId, version, mode, warehouses, requests, stock`. Поле `mode` сохраняется для совместимости форматов импорта и выгрузки; логика интерфейса от него не зависит. `RequestView`: `id, warehouseId, priority, status, items, shortages`. Статусы приложения: `waiting`, `reserved`, `waiting_delivery`, `cancelled`, `completed`. `StockItemView`: `warehouseId, sku, onHand, reserved, held, free`. `ItemQuantity`: `{sku, quantity}`. `Warehouse`: `{id, name}`. `Route`: `{fromWarehouseId, toWarehouseId, costPerUnitKopecks, durationMinutes}`. `ShipmentView`: `id, planId, requestId, fromWarehouseId, toWarehouseId, pathWarehouseIds, items, costKopecks, expectedArrivalAt, status`. Статусы перевозки: `in_transit` и `received`. Версия меняется при каждой записи, влияющей на планы. Импорт нового набора меняет `datasetId`. История уже отправленных грузов сохраняется. Замену действующего набора с грузами в пути отклоняем с `409`.
 
 ### Logistics
 
@@ -120,7 +124,7 @@
 | **№2 — backend и инфраструктура** | Каркас `inventory-api`, HTTP, gRPC, PostgreSQL и миграции, API Gateway и Compose. Владелец интеграции и общего контракта. Проверяет публикацию только порта фронтенда. |
 | **№3 — склады и перевозки** | Настройки складов и тарифов, пополнение, удержания, отправка и приёмка в `inventory-api`. Согласует снимок и план с №2 и №4. |
 | **№4 — логистика** | `logistics-api`, воркер, RabbitMQ, Redis, Дейкстра, доноры и симуляция. Подключает gRPC-клиент. Готовит многоскладской демонабор. |
-| **№5 — frontend и демо** | Фронтенд, его сервер и проксирование `/api`, интерфейс диспетчера, настройки, планы и приёмка. Сквозная проверка в браузере и скринкаст. |
+| **№5 — frontend и демо** | Фронтенд, его сервер и проксирование `/api`, единый интерфейс диспетчера, настройки, планы и приёмка внутри заявки. Сквозная проверка в браузере. |
 
 ## Минимальная проверка
 

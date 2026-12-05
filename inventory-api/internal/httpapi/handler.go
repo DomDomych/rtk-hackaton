@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"log"
 	"net/http"
 	"strings"
 
@@ -12,9 +13,12 @@ import (
 func NewHandler(service *inventory.Service, probes ...func(context.Context) error) http.Handler {
 	mux := http.NewServeMux()
 	health := func(w http.ResponseWriter, r *http.Request) {
-		if len(probes) != 0 && probes[0](r.Context()) != nil {
-			writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: errorBody{Code: "DEPENDENCY_UNAVAILABLE", Message: "Хранилище недоступно", RequestID: requestID(r)}})
-			return
+		if len(probes) != 0 {
+			if err := probes[0](r.Context()); err != nil {
+				log.Printf("request_id=%s error_code=DEPENDENCY_UNAVAILABLE error=%v", requestID(r), err)
+				writeJSON(w, http.StatusServiceUnavailable, errorResponse{Error: errorBody{Code: "DEPENDENCY_UNAVAILABLE", Message: "Хранилище недоступно", RequestID: requestID(r)}})
+				return
+			}
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	}
@@ -25,10 +29,14 @@ func NewHandler(service *inventory.Service, probes ...func(context.Context) erro
 	mux.HandleFunc("GET /api/inventory/state", handleState(service))
 	mux.HandleFunc("POST /api/inventory/requests/{requestId}/cancel-reservation", handleCancelReservation(service))
 	mux.HandleFunc("POST /api/inventory/requests/{requestId}/cancel", handleCancelRequest(service))
+	mux.HandleFunc("POST /api/inventory/requests/{requestId}/complete", handleCompleteRequest(service))
+	mux.HandleFunc("POST /api/inventory/requests", handleCreateRequest(service))
+	mux.HandleFunc("GET /api/inventory/requests/export", handleExportRequests(service))
 	mux.HandleFunc("GET /api/inventory/export", handleExport(service))
 	mux.HandleFunc("GET /api/inventory/warehouses", handleWarehouses(service))
 	mux.HandleFunc("POST /api/inventory/warehouses", handleCreateWarehouse(service))
 	mux.HandleFunc("POST /api/inventory/warehouses/{warehouseId}/stock-receipts", handleStockReceipt(service))
+	mux.HandleFunc("PUT /api/inventory/warehouses/{warehouseId}/stock/{sku}", handleSetStock(service))
 	mux.HandleFunc("GET /api/inventory/routes", handleRoutes(service))
 	mux.HandleFunc("PUT /api/inventory/routes/{fromId}/{toId}", handlePutRoute(service))
 	mux.HandleFunc("GET /api/inventory/shipments", handleShipments(service))
@@ -75,6 +83,7 @@ func jsonErrors(next http.Handler) http.Handler {
 					code = inventory.CodeMethodNotAllowed
 					message = "Метод не поддерживается"
 				}
+				log.Printf("request_id=%s error_code=%s method=%s path=%q", requestID(r), code, r.Method, r.URL.Path)
 				writeJSON(w, status, errorResponse{Error: errorBody{
 					Code:      code,
 					Message:   message,

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"mime"
 	"net/http"
 
@@ -123,6 +124,7 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	if !errors.As(err, &problem) {
 		problem = jobs.ErrUnavailable
 	}
+	log.Printf("request_id=%s error_code=%s error=%v", r.Header.Get("X-Request-ID"), problem.Code, err)
 	writeJSON(w, problem.Status, map[string]any{
 		"error": struct {
 			jobs.Failure

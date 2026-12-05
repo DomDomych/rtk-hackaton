@@ -34,9 +34,9 @@ describe('inventory HTTP adapter', () => {
     expect(fetchMock.mock.calls[1][1].body).toBe('{"expectedVersion":"42"}');
   });
 
-  it('preserves server errors and does not confuse other 404 responses with an empty state', async () => {
+  it('hides unknown server messages and does not confuse other 404 responses with an empty state', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: { code: 'NOT_IMPLEMENTED', message: 'Сценарий не готов' } }), { status: 501 })));
-    await expect(new HttpApi().getRoutes()).rejects.toThrow('Сценарий не готов');
+    await expect(new HttpApi().getRoutes()).rejects.toThrow('Ошибка сервера. Повторите позже');
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: { code: 'REQUEST_NOT_FOUND', message: 'Заявка не найдена' } }), { status: 404 })));
     await expect(new HttpApi().getState()).rejects.toThrow('Заявка не найдена');
   });
@@ -66,5 +66,20 @@ describe('inventory HTTP adapter', () => {
     expect(fetchMock.mock.calls[1][1].body).toBe('{"items":[{"sku":"ONT","quantity":2}],"expectedVersion":"7"}');
     expect(fetchMock.mock.calls[2][1].method).toBe('PUT');
     expect(fetchMock.mock.calls[3][1].body).toBe('{"requestId":"R1","datasetId":"data-1"}');
+  });
+
+  it('uses the request lifecycle and stock editing endpoints', async () => {
+    const snapshot = { datasetId: 'data-1', version: '8', mode: 'multi', warehouses: [], stock: [], requests: [] };
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify(snapshot))));
+    vi.stubGlobal('fetch', fetchMock);
+    const api = new HttpApi();
+    await api.createRequest({ id: 'R1', warehouseId: 'A', priority: 1, items: [{ sku: 'ONT', quantity: 2 }] }, '7');
+    await api.completeRequest('R1', '8');
+    await api.setStock('A', 'ONT', 3, '9');
+    expect(fetchMock.mock.calls.map(call => call[0])).toEqual([
+      '/api/inventory/requests', '/api/inventory/requests/R1/complete', '/api/inventory/warehouses/A/stock/ONT',
+    ]);
+    expect(fetchMock.mock.calls[0][1].body).toContain('"expectedVersion":"7"');
+    expect(fetchMock.mock.calls[2][1].method).toBe('PUT');
   });
 });

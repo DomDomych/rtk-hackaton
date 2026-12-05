@@ -1,54 +1,23 @@
-# RTK Hackathon
+# XStack — диспетчерская материалов
 
-Проект «Резерв материалов». Структура сервисов, правила команды и контракты описаны в [AGENTS.md](AGENTS.md).
+Система ведёт заявки, резервы, остатки и перевозки для одного или нескольких складов. Работа с заявкой — создание, планирование доставки, приёмка, отмена и выполнение — собрана в одном интерфейсе. Архитектура и контракты сервисов описаны в [AGENTS.md](AGENTS.md), новые сценарии и HTTP API — в [документации рабочего процесса](docs/WORKFLOW.md).
 
-## Локальный запуск
+## Запуск
 
-Скопируйте `.env.example` в `.env`. Значения из примера предназначены для локальной разработки.
+Скопируйте `.env.example` в `.env`, затем выполните:
 
-```powershell
-Copy-Item .env.example .env
+```bash
 docker compose config --quiet
 docker compose up --build
 ```
 
-Откройте `http://localhost:3000`. Только фронтенд публикует порт, по умолчанию на loopback. Его Node-сервер проксирует `/api/*` во внутренний Gateway. Gateway сохраняет путь и выбирает сервис по префиксу.
+Откройте `http://localhost:3000`. Только фронтенд публикует порт. Его сервер проксирует `/api/*` в Gateway, который направляет запросы в `inventory-api` и `logistics-api`. PostgreSQL хранит складское состояние, RabbitMQ и Redis обеспечивают расчёт планов перевозок. В интерфейсе можно загрузить пример с одним или несколькими складами либо начать с пустого состояния и создать склад вручную.
 
-```powershell
-curl.exe -fsS http://localhost:3000/api/inventory/healthz
-curl.exe -fsS http://localhost:3000/api/logistics/healthz
-curl.exe -i http://localhost:3000/api/inventory/state
-```
-
-Первые два запроса проверяют маршрутизацию и доступность сервисов. До импорта `GET /state` возвращает пустые списки и текущую версию. После импорта складской сервис хранит состояние в PostgreSQL. Связь между складским сервисом и логистикой идёт по gRPC внутри Compose.
-
-Запуск односкладского режима:
-
-```powershell
-docker compose up --build frontend
-```
-
-Compose поднимет фронтенд, Gateway, складской API и PostgreSQL. Для проверки используйте открытый `demo.json` из материалов кейса:
-
-```powershell
-$api = 'http://localhost:3000/api/inventory'
-curl.exe -fsS -H 'Content-Type: application/json' --data-binary '@inventory-api/internal/httpapi/testdata/demo.json' "$api/import"
-curl.exe -fsS -o before.json "$api/export"
-$state = Invoke-RestMethod "$api/state"
-$body = @{ expectedVersion = $state.version } | ConvertTo-Json -Compress
-Invoke-RestMethod -Method Post -ContentType 'application/json' -Body $body "$api/requests/R101/cancel-reservation"
-curl.exe -fsS -o after.json "$api/export"
-```
-
-После импорта в резерве `R101`, `R103` и `R104`. У `R102` не хватает двух `CORD` и двух `ONT`. После отмены в резерве `R102`, `R103` и `R104`, свободен один `ONT`.
-
-Тот же сценарий доступен через интерфейс: откройте «Заявки и остатки», нажмите «Загрузить демо», проверьте дефицит `R102`, скачайте результат, отмените резерв `R101` и скачайте результат повторно. Ошибочный импорт показывает причину и сохраняет текущий набор. В полном стеке загрузите `logistics/testdata/multi-warehouse-demo.json` как многоскладской набор, рассчитайте план для `MA101`, отправьте и примите обе партии. Остатки, удержания и перевозки сохраняются в PostgreSQL. [Сценарий проверки интерфейса](docs/FRONTEND_DEMO.md) лежит в `docs/`.
-
-Формат выгрузки до сверки с организаторами — `{freeStock, requests}`, у заявки поля `id`, `status` и `shortages`. Отсутствующий на складе код учитывается как нулевой остаток. При равном приоритете числовые суффиксы сравниваются как числа. Точные правила формата ещё нужно подтвердить по приложению и эталонам жюри.
+Для быстрой проверки доступны `http://localhost:3000/api/inventory/healthz` и `http://localhost:3000/api/logistics/healthz`. Полный сценарий в интерфейсе описан в [docs/FRONTEND_DEMO.md](docs/FRONTEND_DEMO.md).
 
 ## Проверки
 
-```powershell
+```bash
 go -C api-gateway test ./...
 go -C inventory-api test ./...
 go -C logistics test ./...
@@ -60,15 +29,15 @@ npm --prefix frontend test
 npm --prefix frontend run build
 ```
 
-При заданном `TEST_DATABASE_URL` тесты складского API также проверяют миграцию PostgreSQL, конкурентную отмену и повторное открытие хранилища. Тест создаёт изолированную временную схему. Для запуска сервиса вне Compose можно переопределить `DATABASE_URL`, `HTTP_ADDR` и `GRPC_ADDR`.
+При заданном `TEST_DATABASE_URL` складские тесты дополнительно проверяют PostgreSQL и конкурентные операции. Для локальной разработки фронтенда нужен Node.js 22.12+; команда — `npm --prefix frontend run dev`. Формат официальной выгрузки до сверки с организаторами остаётся предварительным. Выгрузка списка заявок через интерфейс — отдельный JSON с `datasetId`, `version` и `requests`.
 
-Фронтенд использует React, TypeScript, Vite и Ant Design. Для разработки требуется Node.js 22.12+ и `npm --prefix frontend run dev`. Vite проксирует `/api/*` по `GATEWAY_URL`, если разработчик запускает Gateway вне Docker и задаёт этот адрес явно. Production-сборку отдаёт Node-сервер `frontend/server.mjs`, сохраняя тот же путь `/api/*`.
+## Сервисы
 
-## Стартовые точки
-
-- `api-gateway` — маршрутизация, идентификатор запроса и CORS.
-- `inventory-api` — HTTP, gRPC, прикладные сценарии, PostgreSQL и SQL-миграции.
-- `logistics` — HTTP-каркас и отдельная точка входа воркера.
-- `reservation` — общий чистый Go-модуль с правилами резервирования.
-- `contracts` — protobuf-контракт и JSON Schema задачи планирования.
-- `frontend` — интерфейс диспетчера, сборка и сервер фронтенда.
+| Каталог | Назначение |
+|---|---|
+| `frontend` | React/TypeScript, интерфейс диспетчера и сервер статики/прокси |
+| `api-gateway` | Маршрутизация, CORS и `X-Request-ID` |
+| `inventory-api` | HTTP/gRPC, заявки, склады, резервы, перевозки и PostgreSQL |
+| `logistics` | HTTP API и воркер расчёта планов |
+| `reservation` | Правила распределения резерва |
+| `contracts` | Protobuf и схема сообщений |

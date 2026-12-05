@@ -48,7 +48,8 @@ func upstream(variable, fallback string) http.Handler {
 			request.SetXForwarded()
 		},
 		Transport: transport,
-		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			log.Printf("request_id=%s upstream_error=%v", r.Header.Get("X-Request-ID"), err)
 			writeError(w, http.StatusBadGateway, "UPSTREAM_UNAVAILABLE", "Сервис недоступен")
 		},
 	}

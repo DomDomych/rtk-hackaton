@@ -100,6 +100,26 @@ func handleStockReceipt(service *inventory.Service) http.HandlerFunc {
 	}
 }
 
+func handleSetStock(service *inventory.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var request setStockRequest
+		if err := decodeBody(w, r, defaultBodyLimit, &request); err != nil {
+			writeServiceError(w, r, err)
+			return
+		}
+		if request.OnHand == nil {
+			writeServiceError(w, r, &inventory.Error{Code: inventory.CodeValidationFailed, Message: "Укажите количество"})
+			return
+		}
+		view, err := service.WithContext(r.Context()).SetStock(r.PathValue("warehouseId"), r.PathValue("sku"), *request.OnHand, request.ExpectedVersion)
+		if err != nil {
+			writeServiceError(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, toStateView(view))
+	}
+}
+
 func handleShipments(service *inventory.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
@@ -143,6 +163,57 @@ func handleCancelRequest(service *inventory.Service) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, http.StatusOK, toStateView(view))
+	}
+}
+
+func handleCreateRequest(service *inventory.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var request createRequestBody
+		if err := decodeBody(w, r, defaultBodyLimit, &request); err != nil {
+			writeServiceError(w, r, err)
+			return
+		}
+		view, err := service.WithContext(r.Context()).CreateRequest(inventory.Request{
+			ID: request.ID, WarehouseID: request.WarehouseID, Priority: request.Priority, Items: fromItemDTOs(request.Items),
+		}, request.ExpectedVersion)
+		if err != nil {
+			writeServiceError(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, toStateView(view))
+	}
+}
+
+func handleCompleteRequest(service *inventory.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var request cancelRequest
+		if err := decodeBody(w, r, defaultBodyLimit, &request); err != nil {
+			writeServiceError(w, r, err)
+			return
+		}
+		view, err := service.WithContext(r.Context()).CompleteRequest(r.PathValue("requestId"), request.ExpectedVersion)
+		if err != nil {
+			writeServiceError(w, r, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, toStateView(view))
+	}
+}
+
+func handleExportRequests(service *inventory.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		view, err := service.WithContext(r.Context()).StateView()
+		if err != nil {
+			writeServiceError(w, r, err)
+			return
+		}
+		response := toStateView(view)
+		w.Header().Set("Content-Disposition", `attachment; filename="requests.json"`)
+		writeJSON(w, http.StatusOK, struct {
+			DatasetID string       `json:"datasetId"`
+			Version   string       `json:"version"`
+			Requests  []requestDTO `json:"requests"`
+		}{response.DatasetID, response.Version, response.Requests})
 	}
 }
 

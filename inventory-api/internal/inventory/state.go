@@ -89,6 +89,12 @@ func (tx *Tx) DatasetID() string {
 	return tx.state.datasetID
 }
 
+func (tx *Tx) SetDatasetID(id string) {
+	previous := tx.state.datasetID
+	tx.recordUndo(func() { tx.state.datasetID = previous })
+	tx.state.datasetID = id
+}
+
 func (tx *Tx) Version() string {
 	return strconv.FormatInt(tx.state.version, 10)
 }
@@ -152,6 +158,16 @@ func (tx *Tx) SetStock(item StockItem) {
 		delete(tx.state.stock, key)
 	})
 	tx.state.stock[key] = item
+}
+
+func (tx *Tx) DeleteStock(warehouseID, sku string) {
+	key := stockKey{WarehouseID: warehouseID, SKU: sku}
+	previous, exists := tx.state.stock[key]
+	if !exists {
+		return
+	}
+	tx.recordUndo(func() { tx.state.stock[key] = previous })
+	delete(tx.state.stock, key)
 }
 
 func (tx *Tx) AddOnHand(warehouseID, sku string, quantity int64) {

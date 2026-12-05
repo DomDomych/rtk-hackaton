@@ -37,6 +37,28 @@ var statusByCode = map[string]int{
 	inventory.CodeInternal:              http.StatusInternalServerError,
 }
 
+var messageByCode = map[string]string{
+	inventory.CodeInvalidRequest:        "Некорректный запрос",
+	inventory.CodePayloadTooLarge:       "Файл слишком большой",
+	inventory.CodeMethodNotAllowed:      "Действие не поддерживается",
+	inventory.CodeValidationFailed:      "Проверьте введённые данные",
+	inventory.CodeNotFound:              "Адрес не найден",
+	inventory.CodeWarehouseNotFound:     "Склад не найден",
+	inventory.CodeRouteNotFound:         "Маршрут не найден",
+	inventory.CodeRequestNotFound:       "Заявка не найдена",
+	inventory.CodeShipmentNotFound:      "Перевозка не найдена",
+	inventory.CodeWarehouseExists:       "Склад с таким ID уже существует",
+	inventory.CodeStaleVersion:          "Данные изменились. Обновите страницу и повторите действие",
+	inventory.CodeStalePlan:             "План устарел. Рассчитайте его заново",
+	inventory.CodePlanExpired:           "Срок действия плана истёк",
+	inventory.CodeInvalidPlan:           "План нельзя отправить",
+	inventory.CodeRequestNotWaiting:     "Заявка больше не ожидает материалы",
+	inventory.CodeRequestNotCancellable: "Заявку нельзя отменить в текущем статусе",
+	inventory.CodeShipmentsInTransit:    "Сначала примите грузы в пути",
+	inventory.CodeConflict:              "Действие противоречит текущему состоянию",
+	inventory.CodeInternal:              "Внутренняя ошибка сервера",
+}
+
 func decodeBody(w http.ResponseWriter, r *http.Request, limit int64, target any) error {
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	decoder := json.NewDecoder(r.Body)
@@ -66,14 +88,13 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 
 func writeServiceError(w http.ResponseWriter, r *http.Request, err error) {
 	code := inventory.CodeOf(err)
-	message := inventory.MessageOf(err)
+	log.Printf("request_id=%s error_code=%s error=%v", requestID(r), code, err)
 	status, known := statusByCode[code]
 	if !known {
-		log.Printf("request_id=%s internal_error=%v", requestID(r), err)
 		code = inventory.CodeInternal
-		message = "Внутренняя ошибка"
 		status = http.StatusInternalServerError
 	}
+	message := messageByCode[code]
 	writeJSON(w, status, errorResponse{Error: errorBody{
 		Code:      code,
 		Message:   message,

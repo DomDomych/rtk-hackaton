@@ -75,6 +75,9 @@ func (s *Service) CreateWarehouse(id, name, expectedVersion string) (Warehouse, 
 		if _, exists := tx.Warehouse(id); exists {
 			return newError(CodeWarehouseExists, "Склад с таким идентификатором уже существует")
 		}
+		if tx.DatasetID() == "" {
+			tx.SetDatasetID(s.newID())
+		}
 		tx.BumpVersion()
 		warehouse = Warehouse{ID: id, Name: strings.TrimSpace(name)}
 		tx.PutWarehouse(warehouse)
@@ -208,12 +211,17 @@ func (s *Service) CancelRequest(requestID, expectedVersion string) (StateView, e
 		case StatusCancelled:
 			view = tx.StateView()
 			return nil
-		case StatusWaiting, StatusWaitingDelivery:
+		case StatusWaiting, StatusWaitingDelivery, StatusReserved:
 		default:
 			return newError(CodeRequestNotCancellable, "Заявку нельзя отменить в текущем статусе")
 		}
 		tx.BumpVersion()
 		tx.ReleaseHolds(request.ID)
+		if request.Status == StatusReserved {
+			for _, item := range request.Items {
+				tx.AddReserved(request.WarehouseID, item.SKU, -item.Quantity)
+			}
+		}
 		tx.SetRequestStatus(request.ID, StatusCancelled)
 		tx.allocate()
 		view = tx.StateView()

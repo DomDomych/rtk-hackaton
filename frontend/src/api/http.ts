@@ -22,9 +22,22 @@ async function call(path: string, init?: RequestInit): Promise<Response> {
   catch { throw new Error('Нет соединения с сервером. Проверьте запуск сервисов.'); }
   if (!response.ok) {
     const body = await response.json().catch(() => null) as { error?: { code?: string; message?: string; requestId?: string } } | null;
-    const error = new Error(body?.error?.message || `Ошибка сервера (${response.status})`) as ApiError;
+    const messages: Record<string, string> = {
+      VALIDATION_FAILED: 'Проверьте введённые данные', INVALID_REQUEST: 'Некорректный запрос', INVALID_INPUT: 'Некорректный запрос',
+      STALE_VERSION: 'Данные изменились. Обновите страницу и повторите действие', STALE_PLAN: 'План устарел. Рассчитайте его заново',
+      REQUEST_NOT_FOUND: 'Заявка не найдена', WAREHOUSE_NOT_FOUND: 'Склад не найден', REQUEST_NOT_CANCELLABLE: 'Заявку нельзя отменить в текущем статусе',
+      SHIPMENTS_IN_TRANSIT: 'Сначала примите грузы в пути', PLAN_EXPIRED: 'Срок действия плана истёк',
+      PAYLOAD_TOO_LARGE: 'Файл слишком большой', BODY_TOO_LARGE: 'Запрос слишком большой', METHOD_NOT_ALLOWED: 'Действие не поддерживается',
+      NOT_FOUND: 'Адрес не найден', ROUTE_NOT_FOUND: 'Маршрут не найден', SHIPMENT_NOT_FOUND: 'Перевозка не найдена',
+      WAREHOUSE_EXISTS: 'Склад с таким ID уже существует', INVALID_PLAN: 'План нельзя отправить', REQUEST_NOT_WAITING: 'Заявка больше не ожидает материалы',
+      CONFLICT: 'Действие противоречит текущему состоянию', QUEUE_FULL: 'Очередь расчётов заполнена', JOB_NOT_FOUND: 'Расчёт не найден',
+      INVENTORY_NOT_FOUND: 'Набор данных или заявка не найдены', INVALID_SNAPSHOT: 'Не удалось рассчитать план для этих данных',
+      DEPENDENCY_UNAVAILABLE: 'Сервис временно недоступен', UPSTREAM_UNAVAILABLE: 'Сервис временно недоступен', GATEWAY_UNAVAILABLE: 'Сервис временно недоступен',
+    };
+    const code = body?.error?.code || 'HTTP_ERROR';
+    const error = new Error(messages[code] || (response.status >= 500 ? 'Ошибка сервера. Повторите позже' : 'Не удалось выполнить действие')) as ApiError;
     error.status = response.status;
-    error.code = body?.error?.code || 'HTTP_ERROR';
+    error.code = code;
     error.requestId = body?.error?.requestId;
     throw error;
   }
@@ -45,9 +58,12 @@ export class HttpApi implements DispatcherApi {
   async importFile(file: File, multi = false) { return stateView(await (await call(`${inventory}/${multi ? 'multi/import' : 'import'}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: file })).json()); }
   async cancelReservation(requestId: string, version: string) { return stateView(await (await call(`${inventory}/requests/${id(requestId)}/cancel-reservation`, json({ expectedVersion: version }))).json()); }
   async cancelRequest(requestId: string, version: string) { return stateView(await (await call(`${inventory}/requests/${id(requestId)}/cancel`, json({ expectedVersion: version }))).json()); }
+  async completeRequest(requestId: string, version: string) { return stateView(await (await call(`${inventory}/requests/${id(requestId)}/complete`, json({ expectedVersion: version }))).json()); }
+  async createRequest(request: { id: string; warehouseId: string; priority: number; items: ItemQuantity[] }, version: string) { return stateView(await (await call(`${inventory}/requests`, json({ ...request, expectedVersion: version }))).json()); }
   async getWarehouses() { return ((await (await call(`${inventory}/warehouses`)).json()) as { warehouses: Warehouse[] }).warehouses; }
   async createWarehouse(warehouseId: string, name: string, version: string) { await call(`${inventory}/warehouses`, json({ id: warehouseId, name, expectedVersion: version })); }
   async receiveStock(warehouseId: string, items: ItemQuantity[], version: string) { return stateView(await (await call(`${inventory}/warehouses/${id(warehouseId)}/stock-receipts`, json({ items, expectedVersion: version }))).json()); }
+  async setStock(warehouseId: string, sku: string, onHand: number, version: string) { return stateView(await (await call(`${inventory}/warehouses/${id(warehouseId)}/stock/${id(sku)}`, { ...json({ onHand, expectedVersion: version }), method: 'PUT' })).json()); }
   async getRoutes() { return ((await (await call(`${inventory}/routes`)).json()) as { routes: Route[] }).routes; }
   async saveRoute(route: Route, version: string) { await call(`${inventory}/routes/${id(route.fromWarehouseId)}/${id(route.toWarehouseId)}`, { ...json({ costPerUnitKopecks: route.costPerUnitKopecks, durationMinutes: route.durationMinutes, expectedVersion: version }), method: 'PUT' }); }
   async getShipments() { return ((await (await call(`${inventory}/shipments`)).json()) as { shipments: Shipment[] }).shipments; }

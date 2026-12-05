@@ -374,6 +374,62 @@ func TestCancelRequestOverHTTP(t *testing.T) {
 	}
 }
 
+func TestEditableRequestLifecycleOverHTTP(t *testing.T) {
+	handler, _ := newTestHandler(t)
+	created := doJSON(t, handler, http.MethodPost, "/api/inventory/warehouses", map[string]any{"id": "A", "name": "Главный", "expectedVersion": "0"})
+	if created.Code != http.StatusCreated {
+		t.Fatalf("создание склада: %d %s", created.Code, created.Body.String())
+	}
+	stock := doJSON(t, handler, http.MethodPut, "/api/inventory/warehouses/A/stock/ONT", map[string]any{"onHand": 3, "expectedVersion": "1"})
+	if stock.Code != http.StatusOK {
+		t.Fatalf("создание остатка: %d %s", stock.Code, stock.Body.String())
+	}
+	view := decode[stateViewDTO](t, stock)
+	request := doJSON(t, handler, http.MethodPost, "/api/inventory/requests", map[string]any{
+		"id": "R1", "warehouseId": "A", "priority": 1,
+		"items": []map[string]any{{"sku": "ONT", "quantity": 2}}, "expectedVersion": view.Version,
+	})
+	if request.Code != http.StatusCreated {
+		t.Fatalf("создание заявки: %d %s", request.Code, request.Body.String())
+	}
+	view = decode[stateViewDTO](t, request)
+	if view.Requests[0].Status != string(inventory.StatusReserved) {
+		t.Fatalf("ожидался резерв: %s", request.Body.String())
+	}
+	exported := doJSON(t, handler, http.MethodGet, "/api/inventory/requests/export", nil)
+	if exported.Code != http.StatusOK || !strings.Contains(exported.Body.String(), `"id":"R1"`) {
+		t.Fatalf("выгрузка заявок: %d %s", exported.Code, exported.Body.String())
+	}
+	cancelled := doJSON(t, handler, http.MethodPost, "/api/inventory/requests/R1/cancel", map[string]any{"expectedVersion": view.Version})
+	if cancelled.Code != http.StatusOK {
+		t.Fatalf("отмена резерва: %d %s", cancelled.Code, cancelled.Body.String())
+	}
+	view = decode[stateViewDTO](t, cancelled)
+	if view.Requests[0].Status != string(inventory.StatusCancelled) || view.Stock[0].Free != 3 {
+		t.Fatalf("резерв не снят: %s", cancelled.Body.String())
+	}
+	second := doJSON(t, handler, http.MethodPost, "/api/inventory/requests", map[string]any{
+		"id": "R2", "warehouseId": "A", "priority": 1,
+		"items": []map[string]any{{"sku": "ONT", "quantity": 2}}, "expectedVersion": view.Version,
+	})
+	if second.Code != http.StatusCreated {
+		t.Fatalf("вторая заявка: %d %s", second.Code, second.Body.String())
+	}
+	view = decode[stateViewDTO](t, second)
+	completed := doJSON(t, handler, http.MethodPost, "/api/inventory/requests/R2/complete", map[string]any{"expectedVersion": view.Version})
+	if completed.Code != http.StatusOK {
+		t.Fatalf("выполнение: %d %s", completed.Code, completed.Body.String())
+	}
+	view = decode[stateViewDTO](t, completed)
+	if view.Requests[1].Status != string(inventory.StatusCompleted) || view.Stock[0].OnHand != 1 {
+		t.Fatalf("материал не списан: %s", completed.Body.String())
+	}
+	rejected := doJSON(t, handler, http.MethodPost, "/api/inventory/requests/R2/cancel", map[string]any{"expectedVersion": view.Version})
+	if rejected.Code != http.StatusConflict || errorCode(t, rejected) != inventory.CodeRequestNotCancellable {
+		t.Fatalf("выполненную заявку нельзя отменить: %d %s", rejected.Code, rejected.Body.String())
+	}
+}
+
 func TestRequestLimits(t *testing.T) {
 	handler, _ := newTestHandler(t)
 

@@ -64,7 +64,7 @@ func handleExport(service *inventory.Service) http.HandlerFunc {
 			return
 		}
 		w.Header().Set("Content-Disposition", `attachment; filename="reservation-result.json"`)
-		if view.Mode != inventory.ModeSingle {
+		if view.Mode != inventory.ModeSingle || len(view.Warehouses) != 1 || view.Warehouses[0].ID != inventory.DefaultWarehouse {
 			writeJSON(w, http.StatusOK, toStateView(view))
 			return
 		}

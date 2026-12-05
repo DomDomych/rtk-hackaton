@@ -1,0 +1,109 @@
+import { useEffect, useState } from 'react';
+import { Alert, Button, Card, Drawer, Empty, Modal, Space, Tag, Typography, message } from 'antd';
+import type { DispatcherApi, Plan, PlanningJob, RequestDto, Shipment, StateDto } from '../types';
+import { MaterialList } from './MaterialList';
+
+const { Text } = Typography;
+const statusNames = { waiting: 'Ожидает материалы', reserved: 'Материалы в резерве', waiting_delivery: 'Материалы в пути', cancelled: 'Отменена', completed: 'Выполнена' };
+const planNames = { cheapest: 'Дешевле', fastest: 'Быстрее' };
+
+export function RequestDetail({ request, state, api, onClose, setState, reload }: {
+  request: RequestDto | undefined; state: StateDto | null; api: DispatcherApi; onClose: () => void;
+  setState: (state: StateDto) => void; reload: () => Promise<void>;
+}) {
+  const [shipments, setShipments] = useState<Shipment[]>([]);
+  const [job, setJob] = useState<PlanningJob | null>(null);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const [messages, holder] = message.useMessage();
+  const [modal, modalHolder] = Modal.useModal();
+  const warehouseName = (id: string) => state?.warehouses.find(warehouse => warehouse.id === id)?.name || id;
+  const cacheKey = request && state?.datasetId ? `xstack:job:${state.datasetId}:${request.id}` : '';
+
+  async function refreshShipments() {
+    if (!request) return;
+    try { setShipments((await api.getShipments()).filter(shipment => shipment.requestId === request.id).sort((a, b) => Number(a.status === 'received') - Number(b.status === 'received'))); }
+    catch (failure) { setError((failure as Error).message); }
+  }
+
+  useEffect(() => { if (request) void refreshShipments(); else { setShipments([]); setJob(null); } }, [api, request?.id, state?.version]);
+
+  useEffect(() => {
+    setJob(null);
+    if (!request || !state || !cacheKey || request.status !== 'waiting') return;
+    try {
+      const saved = JSON.parse(localStorage.getItem(cacheKey) || 'null') as { jobId?: string; version?: string } | null;
+      if (saved?.jobId && saved.version === state.version) {
+        api.getJob(saved.jobId).then(setJob).catch(() => localStorage.removeItem(cacheKey));
+      }
+    } catch { localStorage.removeItem(cacheKey); }
+  }, [api, request?.id, request?.status, state?.datasetId, state?.version]);
+
+  useEffect(() => {
+    if (!job || (job.status !== 'queued' && job.status !== 'running')) return;
+    const timer = setInterval(() => {
+      api.getJob(job.jobId).then(setJob).catch(failure => setError((failure as Error).message));
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [api, job?.jobId, job?.status]);
+
+  async function act(name: string, operation: () => Promise<StateDto>, success: string) {
+    setBusy(name); setError('');
+    try { setState(await operation()); messages.success(success); }
+    catch (failure) { setError((failure as Error).message); await reload(); }
+    finally { setBusy(''); }
+  }
+
+  function confirmCancel() {
+    if (!request || !state) return;
+    modal.confirm({ title: `Отменить заявку ${request.id}?`, content: 'Резерв будет освобождён, а ожидающие заявки пересчитаны.', okText: 'Отменить заявку', cancelText: 'Назад', okButtonProps: { danger: true }, onOk: () => act('cancel', () => api.cancelRequest(request.id, state.version), 'Заявка отменена') });
+  }
+
+  function confirmComplete() {
+    if (!request || !state) return;
+    modal.confirm({ title: `Отметить заявку ${request.id} выполненной?`, content: 'Материалы будут списаны из резерва и складского остатка. Действие нельзя отменить.', okText: 'Завершить', cancelText: 'Назад', onOk: () => act('complete', () => api.completeRequest(request.id, state.version), 'Заявка выполнена') });
+  }
+
+  async function startPlan() {
+    if (!request || !state) return;
+    if (job && (job.status === 'queued' || job.status === 'running' || (job.status === 'completed' && job.plans?.some(plan => Date.parse(plan.expiresAt) > Date.now())))) {
+      messages.info('Показываем уже запущенный расчёт');
+      return;
+    }
+    setBusy('plan'); setError('');
+    try {
+      const created = await api.createJob(request.id, state.datasetId);
+      localStorage.setItem(cacheKey, JSON.stringify({ jobId: created.jobId, version: state.version }));
+      setJob(created);
+    } catch (failure) { setError((failure as Error).message); }
+    finally { setBusy(''); }
+  }
+
+  async function dispatch(plan: Plan) {
+    setBusy(plan.planId); setError('');
+    try { await api.dispatchPlan(plan.planId); await reload(); await refreshShipments(); messages.success('План отправлен. Приёмка доступна здесь же.'); }
+    catch (failure) { setError((failure as Error).message); await reload(); }
+    finally { setBusy(''); }
+  }
+
+  async function receive(shipmentId: string) {
+    setBusy(shipmentId); setError('');
+    try { await api.receiveShipment(shipmentId); await reload(); await refreshShipments(); messages.success('Партия принята'); }
+    catch (failure) { setError((failure as Error).message); await refreshShipments(); }
+    finally { setBusy(''); }
+  }
+
+  return <Drawer title={request ? `Заявка ${request.id}` : ''} open={!!request} onClose={onClose} width="min(760px, 100vw)" destroyOnClose>{holder}{modalHolder}{request && <div className="request-detail">
+    <div className="request-detail-intro"><Tag color={request.status === 'completed' ? 'success' : request.status === 'cancelled' ? 'default' : request.status === 'reserved' ? 'cyan' : 'orange'}>{statusNames[request.status]}</Tag><Text type="secondary">Приоритет {request.priority} · {warehouseName(request.warehouseId)}</Text></div>
+    {error && <Alert showIcon type="error" className="notice" message={error} />}
+    <Card size="small" title="Материалы заявки"><div className="request-detail-grid"><div><Text type="secondary">Нужно</Text><MaterialList items={request.items} /></div><div><Text type="secondary">Не хватает</Text><MaterialList items={request.shortages} deficit empty="Всё собрано" /></div></div></Card>
+    <Space wrap className="request-actions">
+      {request.status === 'reserved' && <Button type="primary" loading={busy === 'complete'} disabled={!!busy} onClick={confirmComplete}>Отметить выполненной</Button>}
+      {request.status !== 'cancelled' && request.status !== 'completed' && <Button danger loading={busy === 'cancel'} disabled={!!busy} onClick={confirmCancel}>Отменить заявку</Button>}
+    </Space>
+    {request.status === 'waiting' && <Card className="section-row" title="Как получить недостающие материалы" size="small"><p className="muted">Расчёт найдёт варианты перевозки с других складов и покажет стоимость и время.</p><Button type="primary" loading={busy === 'plan'} disabled={!!busy || !state?.datasetId || job?.status === 'queued' || job?.status === 'running' || (job?.status === 'completed' && !!job.plans?.some(plan => Date.parse(plan.expiresAt) > Date.now()))} onClick={() => void startPlan()}>{job?.status === 'queued' || job?.status === 'running' ? 'Расчёт уже идёт' : job?.status === 'completed' && job.plans?.some(plan => Date.parse(plan.expiresAt) > Date.now()) ? 'Готовые планы ниже' : job?.status === 'completed' ? 'Рассчитать заново' : 'Сформировать план перевозки'}</Button>
+      {job && <div className="section-row"><Tag color={job.status === 'failed' ? 'error' : job.status === 'completed' ? 'success' : 'processing'}>{job.status === 'queued' ? 'В очереди' : job.status === 'running' ? 'Рассчитывается' : job.status === 'completed' ? 'Планы готовы' : 'Ошибка расчёта'}</Tag>{job.status === 'failed' && <p className="footnote">Расчёт не выполнен. Попробуйте снова.</p>}{job.status === 'completed' && (job.plans?.length ? <div className="request-plan-list">{job.plans.map(plan => <Card key={plan.planId} size="small" title={planNames[plan.strategy]}><p><strong>{(plan.totalCostKopecks / 100).toFixed(2)} ₽</strong> · {plan.readyInMinutes} мин</p><ul>{plan.transfers.map((transfer, index) => <li key={index}>{transfer.items.map(item => `${item.sku} × ${item.quantity}`).join(', ')}: {transfer.pathWarehouseIds.map(warehouseName).join(' → ')}</li>)}</ul><Button disabled={!!busy || Date.parse(plan.expiresAt) <= Date.now()} loading={busy === plan.planId} onClick={() => void dispatch(plan)}>Отправить по этому плану</Button></Card>)}</div> : <Empty description="Планов нет: не хватает запасов или маршрутов" />)}</div>}
+    </Card>}
+    {!!shipments.length && <Card className="section-row" size="small" title="Перевозки по заявке"><div className="shipment-list">{shipments.map(shipment => <div className="shipment-item" key={shipment.id}><div><strong>{shipment.items.map(item => `${item.sku} × ${item.quantity}`).join(', ')}</strong><div className="muted small">{shipment.pathWarehouseIds.map(warehouseName).join(' → ')} · {new Date(shipment.expectedArrivalAt).toLocaleString('ru-RU')}</div></div>{shipment.status === 'received' ? <Tag color="success">Принята</Tag> : <Button type="primary" loading={busy === shipment.id} disabled={!!busy} onClick={() => void receive(shipment.id)}>Принять</Button>}</div>)}</div></Card>}
+  </div>}</Drawer>;
+}
