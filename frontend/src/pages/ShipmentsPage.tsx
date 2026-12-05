@@ -7,6 +7,7 @@ const { Title, Text } = Typography;
 export function ShipmentsPage({ api, state, reload }: { api: DispatcherApi; state: StateDto | null; reload: () => Promise<void> }) {
   const [shipments, setShipments] = useState<Shipment[]>([]);
   const [status, setStatus] = useState('all');
+  const [warehouseId, setWarehouseId] = useState('all');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [messages, holder] = message.useMessage();
@@ -21,11 +22,11 @@ export function ShipmentsPage({ api, state, reload }: { api: DispatcherApi; stat
     catch (failure) { setError((failure as Error).message); await refresh(); }
     finally { setBusy(''); }
   }
-  const visible = shipments.filter(shipment => status === 'all' || shipment.status === status);
+  const visible = shipments.filter(shipment => (status === 'all' || shipment.status === status) && (warehouseId === 'all' || shipment.toWarehouseId === warehouseId));
   return <div className="page-content">{holder}
     <div className="page-heading"><div><div className="eyebrow">ПЕРЕВОЗКИ</div><Title level={2}>Отправка и приёмка</Title><Text type="secondary">Приёмка переводит прибывшие материалы в остаток и обновляет резервы</Text></div></div>
     {error && <Alert className="notice" showIcon type="error" message="Не удалось выполнить операцию" description={error} action={<Button size="small" onClick={() => void refresh()}>Обновить</Button>} />}
-    <Card title="Партии" extra={<Space><Select value={status} onChange={setStatus} style={{ width: 170 }} options={[{ value: 'all', label: 'Все партии' }, { value: 'in_transit', label: 'В пути' }, { value: 'received', label: 'Принятые' }]} /><Button onClick={() => void refresh()}>Обновить</Button></Space>}>
+    <Card title="Партии" extra={<Space wrap>{(state?.warehouses.length || 0) > 1 && <Select value={warehouseId} onChange={setWarehouseId} style={{ width: 185 }} options={[{ value: 'all', label: 'Все склады' }, ...(state?.warehouses || []).map(warehouse => ({ value: warehouse.id, label: warehouse.name }))]} />}<Select value={status} onChange={setStatus} style={{ width: 170 }} options={[{ value: 'all', label: 'Все партии' }, { value: 'in_transit', label: 'В пути' }, { value: 'received', label: 'Принятые' }]} /><Button onClick={() => void refresh()}>Обновить</Button></Space>}>
       {visible.length ? <Table rowKey="id" dataSource={visible} pagination={{ pageSize: 10 }} scroll={{ x: 900 }} columns={[
         { title: 'Партия', dataIndex: 'id' }, { title: 'Заявка', dataIndex: 'requestId' },
         { title: 'Маршрут', render: (_, shipment: Shipment) => shipment.pathWarehouseIds?.length ? shipment.pathWarehouseIds.join(' → ') : `${shipment.fromWarehouseId} → ${shipment.toWarehouseId}` },

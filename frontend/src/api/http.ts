@@ -45,7 +45,6 @@ export class HttpApi implements DispatcherApi {
   async importFile(file: File, multi = false) { return stateView(await (await call(`${inventory}/${multi ? 'multi/import' : 'import'}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: file })).json()); }
   async cancelReservation(requestId: string, version: string) { return stateView(await (await call(`${inventory}/requests/${id(requestId)}/cancel-reservation`, json({ expectedVersion: version }))).json()); }
   async cancelRequest(requestId: string, version: string) { return stateView(await (await call(`${inventory}/requests/${id(requestId)}/cancel`, json({ expectedVersion: version }))).json()); }
-  async exportResult() { return (await call(`${inventory}/export`)).blob(); }
   async getWarehouses() { return ((await (await call(`${inventory}/warehouses`)).json()) as { warehouses: Warehouse[] }).warehouses; }
   async createWarehouse(warehouseId: string, name: string, version: string) { await call(`${inventory}/warehouses`, json({ id: warehouseId, name, expectedVersion: version })); }
   async receiveStock(warehouseId: string, items: ItemQuantity[], version: string) { return stateView(await (await call(`${inventory}/warehouses/${id(warehouseId)}/stock-receipts`, json({ items, expectedVersion: version }))).json()); }

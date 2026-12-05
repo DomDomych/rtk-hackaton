@@ -9,6 +9,11 @@ describe('inventory HTTP adapter', () => {
     expect(await new HttpApi().getState()).toMatchObject({ loaded: false, requests: [], version: '' });
   });
 
+  it('treats the new inventory empty state as unloaded', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ datasetId: '', version: '0', mode: 'multi', warehouses: [], stock: [], requests: [] }))));
+    expect(await new HttpApi().getState()).toMatchObject({ loaded: false, version: '0', requests: [] });
+  });
+
   it('imports original JSON and maps server arrays to the dispatcher view', async () => {
     const snapshot = {
       datasetId: 'data-1', version: '42', mode: 'single', warehouses: [{ id: 'default', name: 'Основной склад' }],
