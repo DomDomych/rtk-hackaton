@@ -36,7 +36,7 @@ export async function call(path: string, init?: RequestInit): Promise<Response> 
     };
     const code = body?.error?.code || 'HTTP_ERROR';
     const importing = path === `${inventory}/import` || path === `${inventory}/multi/import`;
-    const detail = path.startsWith('/api/forecast/') ||
+    const detail = path.startsWith('/api/forecast/') || path === '/api/inventory/demo/reset' ||
       (importing && (code === 'VALIDATION_FAILED' || code === 'INVALID_REQUEST')) ? body?.error?.message : undefined;
     const error = new Error(detail || messages[code] || (response.status >= 500 ? 'Ошибка сервера. Повторите позже' : 'Не удалось выполнить действие')) as ApiError;
     error.status = response.status;

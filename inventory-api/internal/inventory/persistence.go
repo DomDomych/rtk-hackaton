@@ -79,6 +79,7 @@ func (s *Store) write(ctx context.Context, fn func(*Tx) error) (string, error) {
 func restore(stored StoredState) (*Tx, error) {
 	tx := &Tx{state: NewStore().state}
 	if len(stored.Data) == 0 {
+		tx.state.version = stored.Version
 		return tx, nil
 	}
 	var data persistedState

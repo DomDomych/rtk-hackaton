@@ -205,6 +205,10 @@ body { margin: 0; min-width: 320px; overflow-x: hidden; }
 .assistant-page { max-width: 1180px; }
 .assistant-page .page-heading { flex-wrap: wrap; }
 .assistant-compose { margin-bottom: 16px; }
+.assistant-reply { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.assistant-options summary, .assistant-draft-form summary, .forecast-history-actions summary, .forecast-notes summary { cursor: pointer; color: var(--accent-ink); }
+.assistant-options[open] summary, .assistant-draft-form[open] summary, .forecast-history-actions[open] summary { margin-bottom: 8px; }
+.assistant-result-message { margin-bottom: 8px !important; }
 .assistant-results { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .assistant-results .ant-form { max-width: 760px; }
 .assistant-results .ant-card-head-title { white-space: normal; overflow-wrap: anywhere; }
@@ -223,6 +227,8 @@ body { margin: 0; min-width: 320px; overflow-x: hidden; }
 .forecast-page .page-heading { flex-wrap: wrap; }
 .forecast-controls, .forecast-results, .forecast-details { margin-bottom: 16px; }
 .forecast-history-actions { margin-bottom: 18px; }
+.forecast-notes { margin-bottom: 12px; }
+.forecast-notes ul { margin: 6px 0; padding-inline-start: 20px; }
 .forecast-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); gap: 12px; }
 .forecast-filters :is(.ant-picker, .ant-input-number) { width: 100%; }
 .forecast-results .ant-alert { margin-bottom: 14px; }
@@ -236,3 +242,9 @@ body { margin: 0; min-width: 320px; overflow-x: hidden; }
 .forecast-bar { width: 55%; border-radius: 4px 4px 0 0; background: var(--muted); }
 .forecast-bar-forecast { background: var(--accent-ink); }
 .forecast-bar-missing { background: transparent; border: 1px dashed var(--muted); }
+
+.demo-examples { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 16px; margin-bottom: 16px; }
+.demo-examples .ant-card { min-width: 0; }
+.request-filters { display: grid; gap: 8px; width: min(300px, calc(100vw - 56px)); }
+.request-filters :is(.ant-select, .ant-picker) { width: 100%; }
+.request-filters .ant-btn { justify-self: start; padding-inline: 0; }

@@ -42,7 +42,7 @@ var (
 )
 
 var Catalog = []Action{
-	{"list_requests", "Показать заявки", []Field{{"warehouse", "Склад", "warehouse", false}, {"status", "Статус", "status", false}, {"material", "Материал", "material", false}, {"priority", "Приоритет", "priority", false}, {"start", "Создана с", "date", false}, {"end", "Создана по", "date", false}}, false, []string{"покажи список заявок", "найди ожидающие заявки", "какие заявки созданы за неделю"}},
+	{"list_requests", "Показать заявки", []Field{{"warehouse", "Склад", "warehouse", false}, {"status", "Статус", "status", false}, {"material", "Материал", "material", false}, {"priority", "Приоритет", "priority", false}, {"start", "Создана с", "date", false}, {"end", "Создана по", "date", false}}, false, []string{"покажи заявки", "покажи список заявок", "найди ожидающие заявки", "какие заявки созданы за неделю"}},
 	{"get_request", "Открыть заявку", []Field{request}, false, []string{"открой заявку", "покажи заявку", "показать заявку", "покажи карточку заявки", "какой статус заявки"}},
 	{"shortages", "Показать дефициты", []Field{{"request", "Заявка", "request", false}}, false, []string{"покажи дефицит", "покажи дефициты", "показать дефицит", "дефицит", "дефициты", "чего не хватает", "какие заявки не обеспечены"}},
 	{"create_request", "Создать заявку", []Field{requestNumber, warehouse, priority, items}, true, []string{"создай заявку", "создать заявку", "оформи заявку", "оформить заявку", "заведи заявку"}},

@@ -354,14 +354,13 @@ export function AssistantPage({ state, reload }: { state: StateDto | null; reloa
   const [clearing, setClearing] = useState(false);
   const [attachment, setAttachment] = useState<unknown>();
   const [filename, setFilename] = useState('');
-  const [selectedDraft, setSelectedDraft] = useState<string | null | undefined>();
+  const [replyThread, setReplyThread] = useState<string>();
+  const [expandedThread, setExpandedThread] = useState<string>();
   const draftInputs = useRef(new Map<string, () => InputBody>()).current;
   const composer = useRef<React.ComponentRef<typeof Input.TextArea>>(null);
   const closed = new Set(jobs.flatMap(job => job.parent ? [job.parent] : []));
   const openDrafts = jobs.filter(job => job.result?.draft && !closed.has(job.id));
-  const activeDraft = selectedDraft === undefined
-    ? openDrafts[0]
-    : openDrafts.find(job => job.id === selectedDraft);
+  const activeDraft = openDrafts.find(job => replyThread === job.threadId);
   const activeAction = actions.find(action => action.id === activeDraft?.result?.draft?.action);
   const pending = jobs.some(job => job.status === 'queued' || job.status === 'running');
 
@@ -387,6 +386,13 @@ export function AssistantPage({ state, reload }: { state: StateDto | null; reloa
       const results = await Promise.allSettled(waiting.map(job => request<Job>('jobs/' + job.id)));
       if (!active) return;
       const updated = results.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
+      for (const job of updated) {
+        const previous = waiting.find(item => item.id === job.id);
+        if (previous && previous.threadId !== job.threadId) {
+          setReplyThread(current => current === previous.threadId ? undefined : current);
+          setExpandedThread(current => current === previous.threadId ? job.threadId : current);
+        }
+      }
       if (results.some(result => result.status === 'rejected')) setError('Не удалось получить статус. Повторяем проверку.');
       if (updated.some(job => job.kind === 'execute' && job.status === 'done')) void reload();
       setJobs(current => current.map(job => {
@@ -401,6 +407,7 @@ export function AssistantPage({ state, reload }: { state: StateDto | null; reloa
     const path = parent ? `jobs/${parent}/${continuation ? 'continue' : 'confirm'}` : 'messages';
     const job = await request<Job>(path, input);
     setJobs(current => [{ ...job, text: input.text }, ...current.filter(item => item.id !== job.id)].slice(0, 50));
+    return job;
   }
 
   async function send(input: InputBody, continuation?: string) {
@@ -409,8 +416,9 @@ export function AssistantPage({ state, reload }: { state: StateDto | null; reloa
     setError('');
     try {
       const snapshot = continuation ? draftInputs.get(continuation)?.() : undefined;
-      await enqueue({ ...snapshot, ...input }, continuation, !!continuation);
-      setSelectedDraft(undefined);
+      const job = await enqueue({ ...snapshot, ...input }, continuation, !!continuation);
+      setReplyThread(job.parent ? job.threadId : undefined);
+      setExpandedThread(job.threadId);
       if (input.text || input.attachment) { setText(''); setAttachment(undefined); setFilename(''); }
     } catch (failure) { setError((failure as Error).message); }
     finally { setBusy(false); }
@@ -422,7 +430,8 @@ export function AssistantPage({ state, reload }: { state: StateDto | null; reloa
     try {
       await request<void>('history', undefined, 'DELETE');
       setJobs([]);
-      setSelectedDraft(undefined);
+      setReplyThread(undefined);
+      setExpandedThread(undefined);
     } catch (failure) { setError((failure as Error).message); }
     finally { setClearing(false); }
   }
@@ -430,7 +439,6 @@ export function AssistantPage({ state, reload }: { state: StateDto | null; reloa
   return <div className="page-content assistant-page">
     <div className="page-heading"><div>
       <Typography.Title level={2}>Чат диспетчера</Typography.Title>
-      <Typography.Text type="secondary">Заявки, материалы, остатки и перевозки</Typography.Text>
     </div>
       <Popconfirm title="Очистить историю чата?"
         description="Все сообщения, результаты и черновики этого чата будут удалены."
@@ -443,13 +451,14 @@ export function AssistantPage({ state, reload }: { state: StateDto | null; reloa
     </div>
     {error && <Alert className="notice" type="error" showIcon message={error} />}
     <Card size="small" className="assistant-compose">
-      {activeDraft && <Alert className="notice" type="info" showIcon
-        message={`Дополняете черновик «${activeAction?.label ?? 'Действие'}»`}
-        action={<Button size="small" onClick={() => setSelectedDraft(null)}>Новая команда</Button>} />}
+      {activeDraft && <div className="assistant-reply">
+        <Typography.Text>Ответ в черновик «{activeAction?.label ?? 'Уточнение'}»</Typography.Text>
+        <Button size="small" onClick={() => setReplyThread(undefined)}>Новая команда</Button>
+      </div>}
       <Form disabled={clearing} onFinish={() => void send({ text: text.trim(), attachment }, activeDraft?.id)}>
         <Input.TextArea ref={composer} aria-label="Команда диспетчера"
-          placeholder={activeDraft ? 'Например, добавь ещё ONT, 2 и CORD, 5' : 'Например, покажи свободные ONT или создай заявку R105'}
-          value={text} onChange={event => setText(event.target.value)} rows={3} maxLength={2000}
+          placeholder={activeDraft ? 'Напишите уточнение' : 'Например, покажи заявку R101'}
+          value={text} onChange={event => setText(event.target.value)} autoSize={{ minRows: 2, maxRows: 5 }} maxLength={2000}
           onPressEnter={event => {
             if (event.shiftKey || event.nativeEvent.isComposing || busy || (!text.trim() && !attachment) || !actions.length) return;
             event.preventDefault();
@@ -457,10 +466,15 @@ export function AssistantPage({ state, reload }: { state: StateDto | null; reloa
           }} />
         <Space wrap className="section-row">
           <Button type="primary" icon={<SendOutlined />} htmlType="submit" loading={busy} disabled={(!text.trim() && !attachment) || !actions.length}>Отправить</Button>
-          <Attachment name={filename} select={(data, name) => { setAttachment(data); setFilename(name); }} />
-          <Select aria-label="Выбрать действие" placeholder="Выбрать действие" showSearch optionFilterProp="label"
-            value={undefined} options={actions.map(a => ({ value: a.id, label: a.label }))}
-            onChange={action => void send({ action })} style={{ minWidth: 210 }} />
+          <details className="assistant-options">
+            <summary>{filename || 'Действия и вложения'}</summary>
+            <Space wrap>
+              <Attachment name={filename} select={(data, name) => { setAttachment(data); setFilename(name); }} />
+              <Select aria-label="Выбрать действие" placeholder="Выбрать действие" showSearch optionFilterProp="label"
+                value={undefined} options={actions.map(a => ({ value: a.id, label: a.label }))}
+                onChange={action => void send({ action })} style={{ minWidth: 210 }} />
+            </Space>
+          </details>
         </Space>
       </Form>
     </Card>
@@ -478,13 +492,20 @@ export function AssistantPage({ state, reload }: { state: StateDto | null; reloa
           {latest.error && <Alert type="error" showIcon message={latest.error} />}
           {latest.status === 'failed' && latest.kind === 'interpret' && latest.text &&
             <Button onClick={() => void send({ text: latest.text }, editable?.id)}>Повторить команду</Button>}
-          {result?.message && <Alert type={draft?.items?.some(item => item.unresolved) ? 'warning' : 'info'} showIcon message={result.message} />}
-          {editable && draft && action && <>
-              <Button type="link" onClick={() => { setSelectedDraft(editable.id); composer.current?.focus(); }}>
+          {result?.message && title !== result.message && !result.data && !result.download && !result.logisticsJobId &&
+            <Typography.Paragraph className="assistant-result-message">{result.message}</Typography.Paragraph>}
+          {editable && draft && <>
+              <Button type="link" onClick={() => { setReplyThread(threadId); setExpandedThread(threadId); composer.current?.focus(); }}>
                 Дополнить сообщением
               </Button>
-              <DraftForm key={editable.id} id={editable.id} action={action} draft={draft} state={state}
-                draftInputs={draftInputs} submit={input => enqueue(input, editable.id)} />
+              {action && <details className="assistant-draft-form" open={expandedThread === threadId}>
+                <summary>Форма черновика</summary>
+                <DraftForm key={editable.id} id={editable.id} action={action} draft={draft} state={state}
+                  draftInputs={draftInputs} submit={async input => {
+                    await enqueue(input, editable.id);
+                    setReplyThread(current => current === threadId ? undefined : current);
+                  }} />
+              </details>}
             </>}
           {result?.choices && <Space wrap>{result.choices.map(id =>
             <Button key={id} onClick={() => void send({ action: id, text: latest.text })}>{actions.find(item => item.id === id)?.label ?? id}</Button>)}</Space>}

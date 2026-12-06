@@ -57,6 +57,15 @@ func (a App) process(ctx context.Context, t Task) (assistant.Result, error) {
 		if err != nil {
 			return assistant.Result{}, err
 		}
+		if t.Source.Action == "get_request" {
+			for _, request := range state.Requests {
+				if strings.EqualFold(strings.TrimSpace(t.Input.Text), request.ID) {
+					action, _ := assistant.Find(t.Source.Action)
+					draft := assistant.Prefill(action, assistant.Input{Values: map[string]string{"request": request.ID}}, state, time.Now().In(a.Backend.Location))
+					return a.Backend.Read(ctx, action, draft, state)
+				}
+			}
+		}
 		history, err := a.Store.RecentContext(ctx, t.Owner, t.ThreadID)
 		if err != nil {
 			return assistant.Result{}, err
@@ -115,17 +124,20 @@ func (a App) process(ctx context.Context, t Task) (assistant.Result, error) {
 		return a.Backend.Read(ctx, action, *t.Source, state)
 	}
 	actionID := t.Input.Action
+	if actionID == "" {
+		actionID = assistant.Command(t.Input.Text)
+	}
 	if actionID == "" && t.Input.Text == "" && len(t.Input.Attachment) > 0 {
 		actionID = "import_json"
 	}
 	var parsed assistant.Interpretation
-	var state assistant.Snapshot
-	var err error
-	if t.Input.Text != "" {
-		state, err = a.Backend.State(ctx)
-		if err != nil {
-			return assistant.Result{}, err
-		}
+	state, err := a.Backend.State(ctx)
+	if err != nil {
+		return assistant.Result{}, err
+	}
+	now := time.Now().In(a.Backend.Location)
+	direct := t.Input.Text != "" && directCommand(actionID, t.Input.Text, state, now)
+	if t.Input.Text != "" && !direct {
 		parsed, err = a.Backend.Interpret(ctx, t.Input.Text, nil, nil, state)
 		if err != nil {
 			return assistant.Result{}, err
@@ -133,6 +145,8 @@ func (a App) process(ctx context.Context, t Task) (assistant.Result, error) {
 		recoverRequestReference(&parsed, t.Input.Text, state)
 		if actionID == "" {
 			actionID = parsed.Action
+		} else {
+			parsed.Action = actionID
 		}
 	}
 	if actionID == "" {
@@ -143,19 +157,13 @@ func (a App) process(ctx context.Context, t Task) (assistant.Result, error) {
 	if !ok {
 		return assistant.Result{}, Problem{"Действие недоступно"}
 	}
-	if state.Version == "" {
-		state, err = a.Backend.State(ctx)
-		if err != nil {
-			return assistant.Result{}, err
-		}
-	}
 	prefillInput := t.Input
-	if t.Input.Text != "" {
+	if t.Input.Text != "" && !direct {
 		prefillInput.Text = ""
 	}
-	draft := assistant.Prefill(action, prefillInput, state, time.Now().In(a.Backend.Location))
+	draft := assistant.Prefill(action, prefillInput, state, now)
 	question := ""
-	if t.Input.Text != "" {
+	if t.Input.Text != "" && !direct {
 		draft, question, err = assistant.ApplyInterpretation(draft, parsed, state)
 		if err != nil {
 			log.Printf("service=assistant-worker job_id=%s interpretation_error=%v", t.ID, err)
@@ -178,6 +186,30 @@ func (a App) process(ctx context.Context, t Task) (assistant.Result, error) {
 		return a.Backend.Execute(ctx, action, draft, nil, t.ID)
 	}
 	return a.Backend.Read(ctx, action, draft, state)
+}
+
+func directCommand(id, text string, state assistant.Snapshot, now time.Time) bool {
+	switch id {
+	case "get_request", "shortages", "list_warehouses", "list_materials", "list_routes",
+		"cancel_request", "cancel_reservation", "complete_request", "export_result", "export_requests":
+		return true
+	case "list_requests", "list_stock":
+		action, _ := assistant.Find(id)
+		text = strings.Trim(strings.ToLower(text), " \t\r\n.!?")
+		label := strings.ToLower(action.Label)
+		if text == label || text == strings.Replace(label, "показать", "покажи", 1) {
+			return true
+		}
+		if id == "list_stock" {
+			values := assistant.Prefill(action, assistant.Input{Text: text}, state, now).Values
+			return (values["warehouse"] != "" || values["material"] != "") &&
+				(!strings.Contains(text, "склад") || values["warehouse"] != "") &&
+				(!strings.Contains(text, "материал") || values["material"] != "")
+		}
+		return false
+	default:
+		return false
+	}
 }
 
 func recoverRequestReference(parsed *assistant.Interpretation, message string, state assistant.Snapshot) {

@@ -160,6 +160,95 @@
         }
       }
     },
+    "/api/inventory/demo/reset": {
+      "post": {
+        "tags": [
+          "Inventory"
+        ],
+        "summary": "Очистить тестовую БД при включённых демо-инструментах",
+        "operationId": "post_api_inventory_demo_reset",
+        "responses": {
+          "204": {
+            "description": "Успех"
+          },
+          "400": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Ошибка",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "confirmation": {
+                    "type": "string",
+                    "enum": [
+                      "reset-demo-data"
+                    ]
+                  },
+                  "expectedVersion": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "confirmation",
+                  "expectedVersion"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/inventory/import": {
       "post": {
         "tags": [

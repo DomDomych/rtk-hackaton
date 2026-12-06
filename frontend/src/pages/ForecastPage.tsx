@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Card, DatePicker, Empty, Form, InputNumber, Popconfirm, Select, Space, Spin, Table, Tag, Typography, Upload } from 'antd';
+import { Alert, Button, Card, DatePicker, Drawer, Empty, Form, InputNumber, Popconfirm, Select, Space, Spin, Table, Tag, Typography, Upload } from 'antd';
 import { DownloadOutlined, UploadOutlined } from '@ant-design/icons';
 import dayjs, { type Dayjs } from 'dayjs';
 import type { HistoryView, ForecastOptions, ForecastRow, MonthlyForecast, PurchasePlan } from '../api/forecast';
@@ -8,11 +8,12 @@ import type { ApiError, StateDto } from '../types';
 
 const formatNumber = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 });
 const display = (value: number | null) => value === null ? '—' : formatNumber.format(value);
+const displayDate = (date: string) => dayjs(date).format('DD.MM.YYYY');
 const sources = { synthetic: 'Синтетическая история', actual: 'Загруженная история', none: 'История не загружена' };
 const quality = {
-  full: { text: 'Полная', color: 'green' },
-  limited: { text: 'Ограниченная', color: 'gold' },
-  insufficient: { text: 'Недостаточно данных', color: 'default' },
+  full: 'Полная',
+  limited: 'Ограниченная',
+  insufficient: 'Недостаточно данных',
 };
 
 function DemandChart({ plan, row, history }: { plan: PurchasePlan; row: ForecastRow; history: HistoryView }) {
@@ -58,11 +59,6 @@ function ForecastDetails({ plan, row }: { plan: PurchasePlan; row: ForecastRow }
   }, [plan, row.sku]);
 
   return <Card className="forecast-details" title={row.name ? `${row.name} (${row.sku})` : row.sku}>
-    {error ? <Alert type="warning" showIcon message={error} /> : history ? <DemandChart plan={plan} row={row} history={history} /> : <Spin />}
-    <Typography.Paragraph type="secondary">
-      Спрос за тот же месяц прошлых трёх лет взвешивается как 50%, 30% и 20%. Если часть истории отсутствует, оставшиеся веса нормируются.
-      Закупка покрывает прогноз и текущую потребность с учётом свободного остатка. Страховой запас в {plan.period.safetyPercent}% добавляется к концу периода.
-    </Typography.Paragraph>
     <Table<MonthlyForecast> size="small" rowKey="month" pagination={false} scroll={{ x: 780 }} dataSource={row.months}
       columns={[
         { title: 'Месяц', dataIndex: 'month', render: (month: string, value) => <Space wrap>{month}{!value.inPeriod && <Tag>До периода</Tag>}</Space> },
@@ -75,11 +71,19 @@ function ForecastDetails({ plan, row }: { plan: PurchasePlan; row: ForecastRow }
         { title: 'Заказать к', dataIndex: 'orderBy', render: (date: string | undefined, month) =>
           date ? <Space wrap>{date}{month.urgent && <Tag color="red">Срочно</Tag>}</Space> : '—' },
       ]} />
+    <details className="forecast-notes">
+      <summary>График и методика</summary>
+      {error ? <Alert type="warning" showIcon message={error} /> : history ? <DemandChart plan={plan} row={row} history={history} /> : <Spin />}
+      <Typography.Paragraph type="secondary">
+        Спрос за тот же месяц прошлых трёх лет взвешивается как 50%, 30% и 20%. Если часть истории отсутствует, веса пересчитываются по доступным данным.
+        Страховой запас в {plan.period.safetyPercent}% добавляется к концу периода.
+      </Typography.Paragraph>
+    </details>
   </Card>;
 }
 
 type FormFields = Omit<ForecastOptions, 'from'> & { month: Dayjs };
-type Operation = 'demo' | 'import' | 'calculate' | 'export';
+type Operation = 'import' | 'calculate' | 'export';
 
 export function ForecastPage({ state }: { state: StateDto | null }) {
   const [meta, setMeta] = useState<HistoryView>();
@@ -92,6 +96,9 @@ export function ForecastPage({ state }: { state: StateDto | null }) {
   const [refresh, setRefresh] = useState(0);
   const warehouseOptions = state?.warehouses.map(warehouse => ({ value: warehouse.id, label: warehouse.name })) ?? [];
   const row = plan?.rows.find(item => item.sku === selected);
+  const rows = [...(plan?.rows ?? [])].sort((a, b) => (b.recommendedPurchase ?? -1) - (a.recommendedPurchase ?? -1));
+  const purchases = rows.filter(item => (item.recommendedPurchase ?? 0) > 0).length;
+  const unknown = rows.filter(item => item.recommendedPurchase === null).length;
   const currentMonth = dayjs(meta?.currentMonth);
 
   useEffect(() => {
@@ -119,10 +126,10 @@ export function ForecastPage({ state }: { state: StateDto | null }) {
     setSelected('');
   }
 
-  async function loadHistory(kind: 'demo' | 'import') {
-    if (kind === 'import' && !file) return;
-    await perform(kind, async () => {
-      const result = file && kind === 'import' ? await forecastApi.importHistory(file) : await forecastApi.loadDemo();
+  async function loadHistory() {
+    if (!file) return;
+    await perform('import', async () => {
+      const result = await forecastApi.importHistory(file);
       setMeta(result);
       setFile(undefined);
       invalidate();
@@ -133,7 +140,7 @@ export function ForecastPage({ state }: { state: StateDto | null }) {
     void perform('calculate', async () => {
       const result = await forecastApi.calculate({ ...fields, from: month.format('YYYY-MM') });
       setPlan(result);
-      setSelected((result.rows.find(item => (item.recommendedPurchase ?? 0) > 0) ?? result.rows[0])?.sku ?? '');
+      setSelected('');
     });
   }
 
@@ -154,30 +161,28 @@ export function ForecastPage({ state }: { state: StateDto | null }) {
 
   return <div className="page-content forecast-page">
     <div className="page-heading"><div>
-      <Typography.Title level={2}>Планирование закупок</Typography.Title>
-      <Typography.Text type="secondary">Прогноз спроса и рекомендации по материалам</Typography.Text>
+      <Typography.Title level={2}>Планировщик закупок</Typography.Title>
     </div></div>
     {error && <Alert className="notice" type="error" showIcon message={error}
       action={!meta && <Button onClick={() => { setError(''); setRefresh(value => value + 1); }}>Повторить</Button>} />}
     {!meta ? (!error && <Spin aria-label="Загружаем историю" />) : <>
       <Card className="forecast-controls">
-        <Space wrap className="forecast-history-actions">
+        <details className="forecast-history-actions">
+          <summary>История спроса</summary>
+          <Space wrap>
           <Tag color={meta.source === 'synthetic' ? 'purple' : undefined}>
             {sources[meta.source]}{meta.source !== 'none' && ` · ${display(meta.count)} записей`}
           </Tag>
-          <Popconfirm title="Загрузить демо-историю?" description="Текущая история будет заменена синтетической."
-            okText="Загрузить" cancelText="Отмена" onConfirm={() => loadHistory('demo')} disabled={busy || !warehouseOptions.length}>
-            <Button loading={operation === 'demo'} disabled={busy || !warehouseOptions.length}>Загрузить демо-историю</Button>
-          </Popconfirm>
           <Upload accept=".json,application/json" showUploadList={false} disabled={busy}
             beforeUpload={selectedFile => { setFile(selectedFile); return Upload.LIST_IGNORE; }}>
             <Button icon={<UploadOutlined />}>Выбрать JSON истории</Button>
           </Upload>
           {file && <Popconfirm title="Заменить историю?" description={file.name}
-            okText="Импортировать" cancelText="Отмена" onConfirm={() => loadHistory('import')} disabled={busy}>
+            okText="Импортировать" cancelText="Отмена" onConfirm={loadHistory} disabled={busy}>
             <Button type="primary" loading={operation === 'import'} disabled={busy}>Импортировать историю</Button>
           </Popconfirm>}
-        </Space>
+          </Space>
+        </details>
         {warehouseOptions.length > 0 ? <Form<FormFields> layout="vertical" disabled={busy}
           initialValues={{ warehouseId: warehouseOptions[0].value, month: currentMonth, months: 1, safetyPercent: 15 }}
           onValuesChange={invalidate} onFinish={calculate}>
@@ -195,7 +200,7 @@ export function ForecastPage({ state }: { state: StateDto | null }) {
             <Form.Item label="Страховой запас, %" name="safetyPercent" rules={[{ required: true }]}>
               <InputNumber min={0} max={40} precision={0} />
             </Form.Item>
-            <Form.Item label="Срок поставки, дней" name="leadTimeDays">
+            <Form.Item label="Доставка, дней" name="leadTimeDays" tooltip="Укажите срок доставки, чтобы узнать дату оформления заказа">
               <InputNumber min={0} max={365} precision={0} placeholder="Необязательно" />
             </Form.Item>
           </div>
@@ -208,11 +213,13 @@ export function ForecastPage({ state }: { state: StateDto | null }) {
         </Form> : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Добавьте склад, чтобы рассчитать закупки" />}
       </Card>
       {plan && <>
-        <Card className="forecast-results" title="Рекомендации к закупке"
-          extra={<Typography.Text type="secondary">Снимок {plan.asOf} · версия {plan.version}</Typography.Text>}>
-          {plan.warnings.length > 0 && <Alert type="info" showIcon message="Допущения расчёта"
-            description={<ul>{plan.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>} />}
-          <Table<ForecastRow> size="small" rowKey="sku" dataSource={plan.rows} scroll={{ x: 1040 }}
+        <Card className="forecast-results" title="Что докупить"
+          extra={<Typography.Text type="secondary">К закупке {purchases} · не хватает данных {unknown}</Typography.Text>}>
+          {plan.warnings.length > 0 && <details className="forecast-notes">
+            <summary>Что учтено в расчёте</summary>
+            <ul>{plan.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>
+          </details>}
+          <Table<ForecastRow> size="small" rowKey="sku" dataSource={rows} scroll={{ x: 670 }}
             pagination={{ pageSize: 10, hideOnSinglePage: true }}
             locale={{ emptyText: 'На выбранном складе пока нет материалов для прогноза' }}
             columns={[
@@ -220,19 +227,29 @@ export function ForecastPage({ state }: { state: StateDto | null }) {
                 <Button type="link" className="forecast-sku" onClick={() => setSelected(sku)} aria-pressed={selected === sku}>
                   {item.name && item.name !== sku ? `${item.name} (${sku})` : sku}
                 </Button> },
-              { title: 'Новый спрос', dataIndex: 'forecast', render: display },
+              { title: 'Докупить', width: 140, dataIndex: 'recommendedPurchase', render: (value: number | null) =>
+                value === null ? 'Нет рекомендации' : value > 0 ? <Tag color="orange">{display(value)} шт.</Tag> : 'Запаса хватает' },
+              { title: 'Ближайший срок', width: 180, render: (_, item) => {
+                const next = item.months.find(month => (month.purchase ?? 0) > 0);
+                if (!next) return '—';
+                const availableBy = next.month === plan.asOf.slice(0, 7) ? plan.asOf : `${next.month}-01`;
+                return <Space direction="vertical" size={2}>
+                  <span>{next.orderBy ? `Заказать до ${displayDate(next.orderBy)}` : `Нужно к ${displayDate(availableBy)}`}</span>
+                  {next.urgent && <Tag color="red">Срочно</Tag>}
+                </Space>;
+              } },
               { title: 'Свободно', dataIndex: 'freeStock', render: display },
-              { title: 'Ждут заявки', dataIndex: 'backlog', render: display },
-              { title: 'Поставки', dataIndex: 'eligibleIncoming', render: display },
-              { title: 'Страховой запас', dataIndex: 'safetyStock', render: display },
-              { title: 'Закупить', dataIndex: 'recommendedPurchase', render: (value: number | null) =>
-                value != null && value > 0 ? <Tag color="orange">{display(value)}</Tag> : display(value) },
-              { title: 'Из них до периода', dataIndex: 'earlyPurchase', render: display },
-              { title: 'История', dataIndex: 'quality', render: (value: ForecastRow['quality']) =>
-                <Tag color={quality[value].color}>{quality[value].text}</Tag> },
+              { title: 'История', dataIndex: 'quality', render: (value: ForecastRow['quality']) => quality[value] },
             ]} />
         </Card>
-        {row && <ForecastDetails key={plan.calculatedAt + row.sku} plan={plan} row={row} />}
+        <Drawer open={!!row} title="Детали закупки" width="min(900px, 100vw)" onClose={() => setSelected('')}>
+          {row && <>
+            <Typography.Paragraph>
+              Спрос {display(row.forecast)} · Текущие заявки {display(row.backlog)} · Страховой запас {display(row.safetyStock)} · До периода {display(row.earlyPurchase)}
+            </Typography.Paragraph>
+            <ForecastDetails key={plan.calculatedAt + row.sku} plan={plan} row={row} />
+          </>}
+        </Drawer>
       </>}
     </>}
   </div>;

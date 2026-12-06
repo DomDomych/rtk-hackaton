@@ -1,0 +1,30 @@
+{
+  "warehouses": [
+    { "id": "PLAN-A", "name": "Основной склад прогноза" },
+    { "id": "PLAN-B", "name": "Северный склад прогноза" }
+  ],
+  "materials": [
+    { "sku": "FC-ONT", "name": "Терминал для прогноза" },
+    { "sku": "FC-CORD", "name": "Кабель для прогноза" },
+    { "sku": "FC-ADAPTER", "name": "Адаптер для прогноза" },
+    { "sku": "FC-TAPE", "name": "Лента для прогноза" },
+    { "sku": "FC-FUSE", "name": "Предохранитель для прогноза" }
+  ],
+  "stock": [
+    { "warehouseId": "PLAN-A", "sku": "FC-ONT", "quantity": 40 },
+    { "warehouseId": "PLAN-A", "sku": "FC-CORD", "quantity": 25 },
+    { "warehouseId": "PLAN-A", "sku": "FC-ADAPTER", "quantity": 600 },
+    { "warehouseId": "PLAN-A", "sku": "FC-TAPE", "quantity": 12 },
+    { "warehouseId": "PLAN-A", "sku": "FC-FUSE", "quantity": 8 },
+    { "warehouseId": "PLAN-B", "sku": "FC-ONT", "quantity": 180 },
+    { "warehouseId": "PLAN-B", "sku": "FC-CORD", "quantity": 120 }
+  ],
+  "requests": [
+    { "id": "F001", "warehouseId": "PLAN-A", "priority": 1, "items": { "FC-ONT": 10, "FC-CORD": 100 } },
+    { "id": "F002", "warehouseId": "PLAN-B", "priority": 2, "items": { "FC-ONT": 20 } }
+  ],
+  "routes": [
+    { "fromWarehouseId": "PLAN-B", "toWarehouseId": "PLAN-A", "costPerUnitKopecks": 150, "durationMinutes": 45 },
+    { "fromWarehouseId": "PLAN-A", "toWarehouseId": "PLAN-B", "costPerUnitKopecks": 150, "durationMinutes": 45 }
+  ]
+}

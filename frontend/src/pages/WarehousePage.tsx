@@ -31,6 +31,8 @@ export function WarehousePage({ api, state, setState, reload }: {
   const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const [form] = Form.useForm<Fields>();
+  const fromWarehouseId = Form.useWatch('fromWarehouseId', { form, preserve: true });
+  const toWarehouseId = Form.useWatch('toWarehouseId', { form, preserve: true });
   const warehouses = state?.warehouses ?? [];
   const selected = warehouses.find(warehouse => warehouse.id === warehouseId) ?? warehouses[0];
   const warehouseOptions = warehouses.map(({ id, name }) => ({ value: id, label: name }));
@@ -175,10 +177,10 @@ export function WarehousePage({ api, state, setState, reload }: {
         </>}
         {edit?.kind === 'route' && <>
           <Form.Item label="Склад отправления" name="fromWarehouseId" rules={required}>
-            <Select options={warehouseOptions} />
+            <Select allowClear options={warehouseOptions.filter(warehouse => warehouse.value !== toWarehouseId)} />
           </Form.Item>
           <Form.Item label="Склад назначения" name="toWarehouseId" rules={required}>
-            <Select options={warehouseOptions} />
+            <Select allowClear options={warehouseOptions.filter(warehouse => warehouse.value !== fromWarehouseId)} />
           </Form.Item>
           <Form.Item label="Тариф, копеек за единицу" name="costPerUnitKopecks" rules={required}>
             <InputNumber min={0} max={1_000_000_000} precision={0} style={{ width: '100%' }} />

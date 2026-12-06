@@ -60,8 +60,12 @@ func run() error {
 	}
 	defer listener.Close()
 
+	handler := store.Idempotent(httpapi.NewHandler(service, store.Ping))
+	if os.Getenv("XSTACK_DEMO_TOOLS") == "true" {
+		handler = httpapi.DemoReset(handler, store.ResetDemo)
+	}
 	server := &http.Server{
-		Addr: env("HTTP_ADDR", ":8080"), Handler: store.Idempotent(httpapi.NewHandler(service, store.Ping)),
+		Addr: env("HTTP_ADDR", ":8080"), Handler: handler,
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 12 * time.Second, IdleTimeout: 60 * time.Second,
 	}

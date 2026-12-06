@@ -55,6 +55,7 @@ idpath = lambda name: (name, "path", string)
 query = lambda name, schema=string: (name, "query", schema)
 endpoint("GET", "/api/inventory/healthz", "Inventory", "Проверить готовность склада", 200)
 endpoint("GET", "/api/inventory/state", "Inventory", "Получить состояние", 200, ref("State"))
+endpoint("POST", "/api/inventory/demo/reset", "Inventory", "Очистить тестовую БД при включённых демо-инструментах", 204, body=obj({"confirmation": {"type": "string", "enum": ["reset-demo-data"]}, **version}, ("confirmation", "expectedVersion")))
 endpoint("POST", "/api/inventory/import", "Inventory", "Добавить официальный односкладской JSON на default", 200, ref("State"), obj({"stock": {"type": "object", "additionalProperties": integer}, "requests": arr({"type": "object"})}, ("stock", "requests")))
 endpoint("POST", "/api/inventory/multi/import", "Inventory", "Добавить многоскладской набор", 200, ref("State"), obj({"warehouses": arr(ref("Warehouse")), "stock": arr(ref("Stock")), "requests": arr(ref("Request")), "routes": arr(ref("Route"))}))
 endpoint("GET", "/api/inventory/export", "Inventory", "Скачать результат; default даёт официальный формат", 200, {"type": "object"}, parameters=(query("warehouseId"),))
@@ -101,5 +102,5 @@ endpoint("GET", "/api/forecast/purchase-plan", "Forecast", "Рассчитать
 endpoint("GET", "/api/forecast/purchase-plan/export", "Forecast", "Скачать актуальный план JSON", 200, ref("PurchasePlan"), parameters=forecast_query + tuple(query(key) for key in ("expectedDatasetId", "expectedVersion", "expectedHistoryRevision", "expectedAsOf")))
 
 spec = {"openapi": "3.0.3", "info": {"title": "XStack HTTP API", "version": "1.0.0", "description": "Контракты текущего main: склад, логистика, чат и сезонный прогноз. /api-docs работает через единственный опубликованный порт frontend. Чат использует cookie сессии; операции записи требуют подтверждения формы. Значения и ограничения уточняются в docs/API.md."}, "servers": [{"url": "/"}], "tags": [{"name": name} for name in ("Inventory", "Logistics", "Assistant", "Forecast")], "paths": paths, "components": {"schemas": schemas}}
-(root / "openapi.json").write_text(json.dumps(spec, ensure_ascii=False, indent=2) + "\n")
+(root / "openapi.json").write_text(json.dumps(spec, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 print(len(paths), sum(len(value) for value in paths.values()))

@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
-import { Alert, Button, Card, Checkbox, Col, DatePicker, Input, Row, Select, Space, Spin, Statistic, Table, Tag, Typography, message } from 'antd';
-import { DownloadOutlined, FileAddOutlined, PlusOutlined } from '@ant-design/icons';
+import { Alert, Button, Card, Checkbox, Col, DatePicker, Input, Popover, Row, Select, Space, Spin, Statistic, Table, Tag, Typography, message } from 'antd';
+import { DownloadOutlined, FileAddOutlined, FilterOutlined, PlusOutlined } from '@ant-design/icons';
 import dayjs, { type Dayjs } from 'dayjs';
 import type { ColumnsType } from 'antd/es/table';
 import type { DispatcherApi, ImportReport, RequestDto, RequestInput, RequestStatus, StateDto } from '../types';
@@ -17,10 +17,11 @@ const colors = { reserved: 'cyan', waiting: 'warning', waiting_delivery: 'proces
 const compare = (left: string, right: string) => left.localeCompare(right, 'ru', { numeric: true });
 const missing = (request: RequestDto) => Object.values(request.shortages).reduce((sum, quantity) => sum + quantity, 0);
 
-export function RequestsPage({ api, state, setState, loading, setLoading, reload, createOpen, setCreateOpen }: {
+export function RequestsPage({ api, state, setState, loading, setLoading, reload }: {
   api: DispatcherApi; state: StateDto | null; setState: (state: StateDto) => void; loading: boolean;
-  setLoading: (value: boolean) => void; reload: () => Promise<void>; createOpen: boolean; setCreateOpen: (value: boolean) => void;
+  setLoading: (value: boolean) => void; reload: () => Promise<void>;
 }) {
+  const [createOpen, setCreateOpen] = useState(false);
   const [importReport, setImportReport] = useState<ImportReport>();
   const [filename, setFilename] = useState('Рабочий набор');
   const [error, setError] = useState('');
@@ -45,6 +46,8 @@ export function RequestsPage({ api, state, setState, loading, setLoading, reload
   const from = createdRange?.[0]?.startOf('day').valueOf() ?? -Infinity;
   const until = createdRange?.[1]?.add(1, 'day').startOf('day').valueOf() ?? Infinity;
   const filterDate = from !== -Infinity || until !== Infinity;
+  const activeFilters = [status, material, warehouseId, priority, filterDate ? true : undefined, shortage ? true : undefined]
+    .filter(value => value !== undefined).length;
   const requests = source.filter(request =>
     request.id.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()) &&
     (!status || request.status === status) &&
@@ -84,16 +87,6 @@ export function RequestsPage({ api, state, setState, loading, setLoading, reload
     } finally {
       setLoading(false);
       if (fileInput.current) fileInput.current.value = '';
-    }
-  }
-
-  async function loadExample(path: string) {
-    try {
-      const response = await fetch(path);
-      if (!response.ok) throw new Error('Не удалось загрузить пример');
-      await importFile(new File([await response.blob()], path.split('/').pop() || 'demo.json', { type: 'application/json' }));
-    } catch (failure) {
-      setError((failure as Error).message);
     }
   }
 
@@ -147,13 +140,12 @@ export function RequestsPage({ api, state, setState, loading, setLoading, reload
         <input ref={fileInput} type="file" accept=".json,application/json" className="visually-hidden" aria-label="Файл JSON"
           onChange={event => { const file = event.target.files?.[0]; if (file) void importFile(file); }} />
         <Button icon={<FileAddOutlined />} onClick={() => fileInput.current?.click()} loading={loading}>Импорт JSON</Button>
-        <Button onClick={() => void loadExample('/multi-demo.json')} disabled={loading}>Пример с несколькими складами</Button>
         <Button type="primary" icon={<PlusOutlined />} disabled={!state?.warehouses.length || loading}
           onClick={() => setCreateOpen(true)}>Создать заявку</Button>
       </Space>
     </div></Card>
     {!state?.loaded ? <Card className="onboarding-card">
-      <Button onClick={() => void loadExample('/demo.json')} disabled={loading}>Пример с одним складом</Button>
+      <Text type="secondary">Импортируйте свой JSON или откройте «Тестовые данные» для демонстрации.</Text>
     </Card> : <>
       <Row gutter={[12, 12]} className="stats-row">
         <Col xs={12} lg={6}><Card size="small"><Statistic title="Всего" value={source.length} /></Card></Col>
@@ -169,6 +161,7 @@ export function RequestsPage({ api, state, setState, loading, setLoading, reload
           </Space>}>
           <div className="filter-bar">
             <Input placeholder="Номер заявки" aria-label="Номер заявки" allowClear value={query} onChange={event => setQuery(event.target.value)} />
+            <Popover trigger="click" placement="bottomLeft" title="Фильтры заявок" content={<div className="request-filters">
             <Select aria-label="Статус" placeholder="Все статусы" allowClear value={status} onChange={setStatus}
               options={Object.entries(labels).map(([value, label]) => ({ value, label }))} />
             <Select aria-label="Склад заявки" placeholder="Все склады" allowClear value={warehouseId} onChange={setWarehouseId}
@@ -182,6 +175,11 @@ export function RequestsPage({ api, state, setState, loading, setLoading, reload
               placeholder={['Создана с', 'Создана по']} format="DD.MM.YYYY" allowEmpty={[true, true]} />
             <Checkbox checked={shortage} onChange={event => setShortage(event.target.checked)}>С дефицитом</Checkbox>
             <Button type="link" size="small" onClick={resetFilters}>Сбросить</Button>
+            </div>}>
+              <Button icon={<FilterOutlined />} type={activeFilters ? 'primary' : 'default'}>
+                Фильтры{activeFilters > 0 && ` (${activeFilters})`}
+              </Button>
+            </Popover>
           </div>
           <Spin spinning={loading}><Table rowKey="id" size="small" columns={columns} dataSource={requests}
             pagination={{ pageSize: 8, showSizeChanger: false, hideOnSinglePage: true }}

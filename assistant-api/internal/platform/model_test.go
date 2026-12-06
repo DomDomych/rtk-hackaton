@@ -8,9 +8,56 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"rtk-hackaton/assistant-api/internal/assistant"
 )
+
+func TestCommonCommandsDoNotRequireModel(t *testing.T) {
+	app := App{Backend: Backend{
+		Inventory: "http://inventory",
+		Location:  time.UTC,
+		Client: &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path != "/api/inventory/state" || r.Method != http.MethodGet {
+				t.Fatalf("unexpected dependency call: %s %s", r.Method, r.URL.Path)
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{
+				"datasetId":"test","version":"2","warehouses":[{"id":"default","name":"Основной склад"}],
+				"requests":[{"id":"R101","warehouseId":"default","priority":1,"status":"reserved","items":[],"shortages":[]}]
+			}`))}, nil
+		})},
+		ModelClient: &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+			t.Fatalf("a known simple command called the model: %s", r.URL)
+			return nil, errors.New("unexpected model call")
+		})},
+	}}
+	for _, test := range []struct {
+		text, action, field string
+	}{
+		{"Покажи заявку", "get_request", ""},
+		{"Покажи заявку R999", "get_request", "R999"},
+		{"Отменить заявку R101", "cancel_request", "R101"},
+		{"Выполнить заявку R101", "complete_request", "R101"},
+	} {
+		result, err := app.process(context.Background(), Task{Input: assistant.Input{Text: test.text}})
+		if err != nil || result.Draft == nil || result.Draft.Action != test.action || result.Draft.Values["request"] != test.field {
+			t.Fatalf("%s: %+v, %v", test.text, result, err)
+		}
+	}
+	for _, text := range []string{"Покажи заявку R101", "Покажи заявки", "Покажи остатки", "Покажи остатки на основном складе"} {
+		result, err := app.process(context.Background(), Task{Input: assistant.Input{Text: text}})
+		if err != nil || len(result.Data) == 0 || result.Draft != nil {
+			t.Fatalf("%s: %+v, %v", text, result, err)
+		}
+	}
+	result, err := app.process(context.Background(), Task{
+		Job:   Job{Kind: "interpret"},
+		Input: assistant.Input{Text: "r101"}, Source: &assistant.Draft{Action: "get_request"},
+	})
+	if err != nil || len(result.Data) == 0 {
+		t.Fatalf("exact request reference did not close the question: %+v, %v", result, err)
+	}
+}
 
 func TestRecoverRequestReference(t *testing.T) {
 	state := assistant.Snapshot{}
