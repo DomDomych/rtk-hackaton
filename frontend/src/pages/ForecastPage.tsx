@@ -43,7 +43,7 @@ function DemandChart({ plan, row, history }: { plan: PurchasePlan; row: Forecast
   </>;
 }
 
-function ForecastDetails({ plan, row }: { plan: PurchasePlan; row: ForecastRow }) {
+function DemandChartBody({ plan, row }: { plan: PurchasePlan; row: ForecastRow }) {
   const [history, setHistory] = useState<HistoryView>();
   const [error, setError] = useState('');
   useEffect(() => {
@@ -58,6 +58,11 @@ function ForecastDetails({ plan, row }: { plan: PurchasePlan; row: ForecastRow }
     return () => controller.abort();
   }, [plan, row.sku]);
 
+  if (error) return <Alert type="warning" showIcon message={error} />;
+  return history ? <DemandChart plan={plan} row={row} history={history} /> : <Spin aria-label="Загружаем график спроса" />;
+}
+
+function ForecastDetails({ plan, row }: { plan: PurchasePlan; row: ForecastRow }) {
   return <Card className="forecast-details" title={row.name ? `${row.name} (${row.sku})` : row.sku}>
     <Table<MonthlyForecast> size="small" rowKey="month" pagination={false} scroll={{ x: 780 }} dataSource={row.months}
       columns={[
@@ -72,8 +77,7 @@ function ForecastDetails({ plan, row }: { plan: PurchasePlan; row: ForecastRow }
           date ? <Space wrap>{date}{month.urgent && <Tag color="red">Срочно</Tag>}</Space> : '—' },
       ]} />
     <details className="forecast-notes">
-      <summary>График и методика</summary>
-      {error ? <Alert type="warning" showIcon message={error} /> : history ? <DemandChart plan={plan} row={row} history={history} /> : <Spin />}
+      <summary>Методика расчёта</summary>
       <Typography.Paragraph type="secondary">
         Спрос за тот же месяц прошлых трёх лет взвешивается как 50%, 30% и 20%. Если часть истории отсутствует, веса пересчитываются по доступным данным.
         Страховой запас в {plan.period.safetyPercent}% добавляется к концу периода.
@@ -89,6 +93,7 @@ export function ForecastPage({ state }: { state: StateDto | null }) {
   const [meta, setMeta] = useState<HistoryView>();
   const [plan, setPlan] = useState<PurchasePlan>();
   const [selected, setSelected] = useState('');
+  const [chartSku, setChartSku] = useState('');
   const [file, setFile] = useState<File>();
   const [error, setError] = useState('');
   const [operation, setOperation] = useState<Operation>();
@@ -97,6 +102,7 @@ export function ForecastPage({ state }: { state: StateDto | null }) {
   const warehouseOptions = state?.warehouses.map(warehouse => ({ value: warehouse.id, label: warehouse.name })) ?? [];
   const row = plan?.rows.find(item => item.sku === selected);
   const rows = [...(plan?.rows ?? [])].sort((a, b) => (b.recommendedPurchase ?? -1) - (a.recommendedPurchase ?? -1));
+  const chartRow = rows.find(item => item.sku === chartSku) ?? rows[0];
   const purchases = rows.filter(item => (item.recommendedPurchase ?? 0) > 0).length;
   const unknown = rows.filter(item => item.recommendedPurchase === null).length;
   const currentMonth = dayjs(meta?.currentMonth);
@@ -124,6 +130,7 @@ export function ForecastPage({ state }: { state: StateDto | null }) {
   function invalidate() {
     setPlan(undefined);
     setSelected('');
+    setChartSku('');
   }
 
   async function loadHistory() {
@@ -141,6 +148,7 @@ export function ForecastPage({ state }: { state: StateDto | null }) {
       const result = await forecastApi.calculate({ ...fields, from: month.format('YYYY-MM') });
       setPlan(result);
       setSelected('');
+      setChartSku('');
     });
   }
 
@@ -242,6 +250,14 @@ export function ForecastPage({ state }: { state: StateDto | null }) {
               { title: 'История', dataIndex: 'quality', render: (value: ForecastRow['quality']) => quality[value] },
             ]} />
         </Card>
+        {chartRow && <Card className="forecast-details" title="Спрос по месяцам">
+          <Space direction="vertical" size="middle" style={{ width: '100%', minWidth: 0 }}>
+            <Select aria-label="Материал на графике" value={chartRow.sku} onChange={setChartSku}
+              style={{ width: 'min(100%, 360px)' }} showSearch optionFilterProp="label"
+              options={rows.map(item => ({ value: item.sku, label: item.name && item.name !== item.sku ? `${item.name} (${item.sku})` : item.sku }))} />
+            <DemandChartBody key={plan.calculatedAt + chartRow.sku} plan={plan} row={chartRow} />
+          </Space>
+        </Card>}
         <Drawer open={!!row} title="Детали закупки" width="min(900px, 100vw)" onClose={() => setSelected('')}>
           {row && <>
             <Typography.Paragraph>
