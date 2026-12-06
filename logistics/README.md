@@ -1,10 +1,10 @@
 # Логистика
 
-Сервис отвечает за расчёт перевозок для одной ожидающей заявки. API и воркер используют общий protobuf-контракт из каталога contracts. Складское состояние и оформление перевозок принадлежат inventory-api.
+Сервис отвечает за расчёт перевозок для одной ожидающей заявки. API и воркер используют общий protobuf-контракт из каталога `contracts`. Складское состояние и оформление перевозок принадлежат `inventory-api`. Общая схема описана в [архитектуре](../docs/ARCHITECTURE.md).
 
 ## Запуск
 
-Из корня репозитория запустите `docker compose --env-file .env.example up --build`. Для сборки только образов логистики используйте `docker compose --env-file .env.example build logistics-api logistics-worker`. Вне Compose используйте `go -C logistics run ./cmd/api` и `go -C logistics run ./cmd/worker`, передав адреса через `REDIS_ADDR`, `RABBITMQ_URL` и `INVENTORY_GRPC_TARGET`.
+Из корня репозитория выполните `docker compose --env-file .env.example up --build` по [инструкции запуска](../README.md). Для сборки только образов логистики используйте `docker compose --env-file .env.example build logistics-api logistics-worker`. Вне Compose используйте `go -C logistics run ./cmd/api` и `go -C logistics run ./cmd/worker`, передав адреса через `REDIS_ADDR`, `RABBITMQ_URL` и `INVENTORY_GRPC_TARGET`.
 
 `GET /healthz` проверяет процесс. `GET /readyz` и `GET /api/logistics/healthz` проверяют Redis, RabbitMQ и gRPC-готовность складского сервиса. Расчёт выполняется максимум пять раз. После исчерпания попыток воркер отправляет задание в очередь `<RABBITMQ_QUEUE>.failed` и сохраняет статус `failed` после восстановления Redis.
 
@@ -20,7 +20,7 @@
 
 ## Многоскладской демонабор
 
-Импортируйте [демонабор](testdata/multi-warehouse-demo.json) через `POST /api/inventory/multi/import` после подключения многоскладского хранилища. Возьмите `datasetId` из ответа, создайте задачу для `MA101` и опрашивайте статус до `completed`.
+Импортируйте [демонабор](testdata/multi-warehouse-demo.json) через `POST /api/inventory/multi/import`. Возьмите `datasetId` из ответа, создайте задачу для `MA101` и опрашивайте статус до `completed`. Тот же сценарий можно пройти в интерфейсе через раздел «Тестовые данные».
 
 | Вариант | Маршруты | Стоимость | Готовность |
 | --- | --- | ---: | ---: |
@@ -31,4 +31,4 @@
 
 ## Проверки
 
-`go -C logistics test ./...` запускает тесты планировщика на демонаборе. Тест `TestLogisticsRoundTrip` запускается с `TEST_REDIS_ADDR` и `TEST_RABBITMQ_URL`, указывающими на отдельные тестовые экземпляры. Он использует реальный RabbitMQ, Redis и тестовый сервер inventory gRPC. Тест проходит HTTP-цикл создания и завершения задачи, повторную доставку и оформление после удаления предпросмотра. Реальное оформление и приёмку можно проверить после подключения складских операций коллег.
+`go -C logistics test ./...` запускает тесты планировщика на демонаборе. Тест `TestLogisticsRoundTrip` запускается с `TEST_REDIS_ADDR` и `TEST_RABBITMQ_URL`, указывающими на отдельные тестовые экземпляры. Он использует реальный RabbitMQ, Redis и тестовый сервер Inventory gRPC. Тест проходит HTTP-цикл создания и завершения задачи, повторную доставку и оформление после удаления предпросмотра. Ручной сценарий отправки и приёмки описан в [проверке интерфейса](../docs/FRONTEND_DEMO.md).
